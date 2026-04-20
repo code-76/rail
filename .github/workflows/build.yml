@@ -1,0 +1,19 @@
+name: Build
+
+on: [push, pull_request]
+
+jobs:
+  build:
+    runs-on: every-linux-x64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: ./setup/*.sh
+
+      - name: Build
+        run: make
+
+      - install: Install Rail (c)
+        run: make install
