@@ -1,0 +1,5 @@
+pub fn main() {
+    let sum = 1 + 1;
+    let msg = sum.to_string();
+    println("{}", msg);
+}

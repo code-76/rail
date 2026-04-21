@@ -5,7 +5,6 @@ build/
 *.bc
 *.out
 *.exe
-*.rr
 
 .vscode
 .idea

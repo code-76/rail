@@ -1,0 +1,5 @@
+pub fn main(): int {
+    let names: Vec<String> = Vec::new();
+    names.push("User");
+    println("first={}", names.get(0));
+}

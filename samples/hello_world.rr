@@ -1,0 +1,3 @@
+pub fn main(): int {
+    println("Hello, Rail 1.0.0");
+}
