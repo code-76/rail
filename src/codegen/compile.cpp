@@ -144,24 +144,6 @@ namespace rail::codegen
             return nullptr;
         }
 
-        void collectAnnotationLinkProfiles(const rail::ast::Program &program, std::vector<std::string> &profiles)
-        {
-            std::unordered_set<std::string> seen(profiles.begin(), profiles.end());
-            for (const auto &decl : program.declarations)
-            {
-                const auto *function = dynamic_cast<const rail::ast::FunctionDecl *>(decl.get());
-                if (function == nullptr)
-                    continue;
-                for (const auto &ann : function->annotations)
-                {
-                    if (ann.name != "link" || ann.argument.empty())
-                        continue;
-                    if (seen.insert(ann.argument).second)
-                        profiles.push_back(ann.argument);
-                }
-            }
-        }
-
         [[nodiscard]] std::string buildHostTargetFeatures()
         {
             auto features = llvm::sys::getHostCPUFeatures();
@@ -177,6 +159,19 @@ namespace rail::codegen
                 first = false;
             }
             return out;
+        }
+
+        [[nodiscard]] std::string appendTargetFeatureToggles(std::string features, const std::vector<std::string> &toggles)
+        {
+            for (const auto &toggle : toggles)
+            {
+                if (toggle.empty())
+                    continue;
+                if (!features.empty())
+                    features.push_back(',');
+                features += toggle;
+            }
+            return features;
         }
 
         [[nodiscard]] llvm::CodeGenOptLevel toLLVMCodeGenOptLevel(OptimizationMode mode)
@@ -224,7 +219,8 @@ namespace rail::codegen
                                                                                     BuildProfile buildProfile,
                                                                                     bool fastNo,
                                                                                     bool stripOutput,
-                                                                                    const std::string &requestedCpu)
+                                                                                    const std::string &requestedCpu,
+                                                                                    const std::vector<std::string> &targetFeatureToggles)
         {
             llvm::TargetOptions targetOptions;
             const bool useLeanSections = buildProfile == BuildProfile::Release || fastNo || stripOutput;
@@ -260,6 +256,7 @@ namespace rail::codegen
             {
                 features.clear();
             }
+            features = appendTargetFeatureToggles(std::move(features), targetFeatureToggles);
             return std::unique_ptr<llvm::TargetMachine>(
                 target.createTargetMachine(triple,
                                            cpu,
@@ -600,12 +597,6 @@ namespace rail::codegen
                         if (entry->value)
                             visitExpr(*entry->value);
                     }
-                    return;
-                }
-                if (const auto *interp = dynamic_cast<const ast::InterpolatedStringExpr *>(&expr))
-                {
-                    for (const auto &item : interp->expressions)
-                        visitExpr(*item);
                     return;
                 }
                 if (const auto *paren = dynamic_cast<const ast::ParenExpr *>(&expr))
@@ -1128,9 +1119,7 @@ namespace rail::codegen
     {
         emitShared_ = options.emitShared;
         verbose_ = options.verbose;
-        auto mergedLinkProfiles = options.linkProfiles;
         auto mergedExtraLinkArgs = options.extraLinkArgs;
-        collectAnnotationLinkProfiles(program, mergedLinkProfiles);
         const auto plan = buildLoweringPlan(program);
 
         rootInputPath_ = normalizePathString(options.inputPath);
@@ -1142,6 +1131,7 @@ namespace rail::codegen
         emitDebugSymbols_ = options.emitDebugSymbols;
         compileJobs_ = options.compileJobs;
         targetCpu_ = options.targetCpu;
+        targetFeatureToggles_ = options.targetFeatureToggles;
 
         initializeModule(std::filesystem::path(options.inputPath).stem().string());
         emitRailSignature();
@@ -1330,12 +1320,12 @@ namespace rail::codegen
         if (options.emitShared)
         {
             VerbosePhase phase(verbose_, "link shared library");
-            linkSharedLibrary(objectPath.string(), outputPath.string(), mergedLinkProfiles, mergedExtraLinkArgs, options.useRailRuntime, options.smartLinking);
+            linkSharedLibrary(objectPath.string(), outputPath.string(), mergedExtraLinkArgs, options.forcedSharedRailLibraries, options.librarySearchPaths);
         }
         else
         {
             VerbosePhase phase(verbose_, "link executable");
-            linkExecutable(objectPath.string(), outputPath.string(), mergedLinkProfiles, mergedExtraLinkArgs, options.useRailRuntime, options.smartLinking);
+            linkExecutable(objectPath.string(), outputPath.string(), mergedExtraLinkArgs, options.forcedSharedRailLibraries, options.librarySearchPaths);
         }
 
         if (options.stripOutput)
@@ -1426,7 +1416,8 @@ namespace rail::codegen
             buildProfile_,
             fastNo_,
             stripOutput_,
-            targetCpu_);
+            targetCpu_,
+            targetFeatureToggles_);
         module_->setDataLayout(targetMachine_->createDataLayout());
         initializeDebugInfo();
     }

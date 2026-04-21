@@ -1076,7 +1076,6 @@ namespace rail::lsp
 
                      R"(#[inline])",
                      R"(#[entry])",
-                     R"(#[link("gtk4")])",
                      R"(#[deprecated("message")])",
                      R"(#[experimental])",
                      R"(#[warning("id", "message")])",

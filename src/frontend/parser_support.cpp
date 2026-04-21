@@ -129,7 +129,6 @@ namespace rail::frontend::detail
             case TokenKind::IntegerLiteral:
             case TokenKind::FloatingLiteral:
             case TokenKind::StringLiteral:
-            case TokenKind::InterpolatedStringLiteral:
             case TokenKind::CharLiteral:
                 return "'" + token.lexeme + "'";
             default:
@@ -312,11 +311,7 @@ namespace rail::frontend::detail
 
             if (ann.name == "link")
             {
-                if (ann.argument.empty())
-                    core::throwDiagnostic(ann.location, "@link(...) requires a link profile string such as @link(\"gtk4\")");
-                if (!ann.secondaryArgument.empty())
-                    core::throwDiagnostic(ann.location, "#[link(...)] accepts only one link profile string");
-                return;
+                core::throwDiagnostic(ann.location, "unsupported annotation: link");
             }
 
             if (ann.name == "Intrinsic" || ann.name == "Builtin")
@@ -346,7 +341,7 @@ namespace rail::frontend::detail
         {
             if (ann.name == "Namespace")
                 core::throwDiagnostic(ann.location, "invalid namespace attribute syntax");
-            if (ann.name == "inline" || ann.name == "entry" || ann.name == "link")
+            if (ann.name == "inline" || ann.name == "entry")
                 core::throwDiagnostic(ann.location, "#[" + ann.name + "] can only be applied to global functions");
         }
 
@@ -366,6 +361,8 @@ namespace rail::frontend::detail
         {
             std::string text = token.lexeme;
             int base = 10;
+
+            text.erase(std::remove(text.begin(), text.end(), '_'), text.end());
 
             if ((text.rfind("F0x", 0) == 0) || (text.rfind("f0x", 0) == 0))
             {

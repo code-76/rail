@@ -336,7 +336,9 @@ namespace rail::codegen
 
             if (decl.name == "main" && param.type.isArray())
             {
-                if (param.type.elementKind == core::BuiltinTypeKind::String)
+                const auto arrayElemType = param.type.arrayElementType();
+                const bool isMainCharPointerArray = arrayElemType.isPointer() && arrayElemType.pointeeType().isChar();
+                if (isMainCharPointerArray)
                 {
                     auto *rawAlloca = createEntryAlloca(currentFunction_, llvm::PointerType::get(context_, 0), param.name + "__main.raw");
                     builder_->CreateStore(builder_->CreatePointerCast(arg, llvm::PointerType::get(context_, 0)), rawAlloca);
@@ -1683,6 +1685,62 @@ namespace rail::codegen
                                          : variable->type;
             auto *alloca = createEntryAlloca(currentFunction_, toLLVMType(storageType), variable->name);
 
+            auto emitDynamicArrayDefaultValue = [&](const core::TypeRef &arrayType, const ast::Expr &extentExpr) -> llvm::Value *
+            {
+                const auto countType = extentExpr.inferredType;
+                auto *rawCount = emitExpr(extentExpr);
+                auto *i64Type = llvm::Type::getInt64Ty(context_);
+                llvm::Value *count64 = nullptr;
+                if (countType.isInt() || countType.isLong() || countType.isByte())
+                {
+                    auto *signedCount = builder_->CreateIntCast(rawCount, i64Type, true);
+                    auto *isNegative = builder_->CreateICmpSLT(signedCount, llvm::ConstantInt::get(i64Type, 0));
+                    count64 = builder_->CreateSelect(isNegative,
+                                                     llvm::ConstantInt::get(i64Type, 0),
+                                                     signedCount,
+                                                     variable->name + ".array.count");
+                }
+                else
+                {
+                    count64 = builder_->CreateIntCast(rawCount, i64Type, false);
+                }
+
+                auto elementType = makeArrayElementType(arrayType);
+                auto *elementLLVMType = toLLVMType(elementType);
+                const auto elementSize = static_cast<std::uint64_t>(module_->getDataLayout().getTypeAllocSize(elementLLVMType));
+                auto *ptrType = llvm::PointerType::get(context_, 0);
+                auto *nullData = llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptrType));
+                auto *zero64 = llvm::ConstantInt::get(i64Type, 0);
+                auto *ownedValue = llvm::ConstantInt::get(llvm::Type::getInt1Ty(context_), 1);
+
+                auto *entryBlock = builder_->GetInsertBlock();
+                auto *hasElements = builder_->CreateICmpNE(count64, zero64, variable->name + ".array.has_elements");
+                auto *allocBlock = llvm::BasicBlock::Create(context_, variable->name + ".array.alloc", currentFunction_);
+                auto *contBlock = llvm::BasicBlock::Create(context_, variable->name + ".array.cont", currentFunction_);
+                builder_->CreateCondBr(hasElements, allocBlock, contBlock);
+
+                builder_->SetInsertPoint(allocBlock);
+                auto *bytes = builder_->CreateMul(count64, llvm::ConstantInt::get(i64Type, elementSize), variable->name + ".array.bytes");
+                auto *allocated = emitAlignedAlloc(bytes, variable->name + ".array.default");
+                const auto arrayAlign = llvm::Align(std::max<std::uint64_t>(1, std::min<std::uint64_t>(64, module_->getDataLayout().getABITypeAlign(elementLLVMType).value())));
+                builder_->CreateMemSet(allocated, llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 0), bytes, arrayAlign);
+                auto *allocatedCast = builder_->CreatePointerCast(allocated, ptrType);
+                builder_->CreateBr(contBlock);
+                auto *allocEndBlock = builder_->GetInsertBlock();
+
+                builder_->SetInsertPoint(contBlock);
+                auto *dataPhi = builder_->CreatePHI(ptrType, 2, variable->name + ".array.data");
+                dataPhi->addIncoming(nullData, entryBlock);
+                dataPhi->addIncoming(allocatedCast, allocEndBlock);
+
+                llvm::Value *result = llvm::UndefValue::get(arrayType_);
+                result = builder_->CreateInsertValue(result, dataPhi, {0});
+                result = builder_->CreateInsertValue(result, count64, {1});
+                result = builder_->CreateInsertValue(result, count64, {2});
+                result = builder_->CreateInsertValue(result, ownedValue, {3});
+                return result;
+            };
+
             if (variable->initializer)
             {
                 llvm::Value *value = nullptr;
@@ -1747,7 +1805,11 @@ namespace rail::codegen
             {
                 if (storageType.isArray())
                 {
-                    auto *defaultValue = emitValueOrDefault(storageType, nullptr);
+                    llvm::Value *defaultValue = nullptr;
+                    if (variable->arrayExtentExpr)
+                        defaultValue = emitDynamicArrayDefaultValue(storageType, *variable->arrayExtentExpr);
+                    else
+                        defaultValue = emitValueOrDefault(storageType, nullptr);
                     builder_->CreateStore(defaultValue, alloca);
                 }
                 else if (storageType.kind == core::BuiltinTypeKind::Class)

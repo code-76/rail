@@ -2139,7 +2139,7 @@ namespace rail::lsp
 
         llvm::json::Object serverInfo;
         serverInfo["name"] = "Rail LSP";
-        serverInfo["version"] = "1.0.0";
+        serverInfo["version"] = "1.1.0";
 
         llvm::json::Object result;
         result["capabilities"] = std::move(capabilities);

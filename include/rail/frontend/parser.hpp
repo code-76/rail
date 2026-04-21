@@ -34,6 +34,8 @@
 
 #include <deque>
 #include <memory>
+#include <optional>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -155,15 +157,17 @@ namespace rail::frontend
         [[nodiscard]] std::unique_ptr<ast::Expr> parseTypeInitializerMethod(const core::TypeRef &type, const core::SourceLocation &location);
         [[nodiscard]] std::unique_ptr<ast::Expr> parseDeclarationInitializer(const core::TypeRef &declaredType);
         [[nodiscard]] std::unique_ptr<ast::Expr> parseObjectInitializer(const core::TypeRef &declaredType, const core::SourceLocation &location);
+        [[nodiscard]] std::optional<std::uint64_t> evaluateConstUIntExpr(const ast::Expr &expr) const;
+        [[nodiscard]] std::size_t parseFixedArrayExtent(const std::string &diagnosticContext);
+        void recordConstIntegerBinding(const std::string &name, const ast::Expr *initializer);
         [[nodiscard]] bool commaStartsSiblingDeclaration() const noexcept;
-        [[nodiscard]] std::unique_ptr<ast::InterpolatedStringExpr> promoteToInterpolatedConcat(std::unique_ptr<ast::Expr> expr);
-        void appendInterpolatedConcatPart(ast::InterpolatedStringExpr &target, std::unique_ptr<ast::Expr> part);
 
         std::vector<Token> tokens_;
         std::string filePath_;
         std::size_t index_{0};
         std::deque<std::unique_ptr<ast::Decl>> pendingDeclarations_;
         std::unordered_set<std::string> knownTypeNames_;
+        std::unordered_map<std::string, std::uint64_t> constIntegerValues_;
         std::vector<std::string> namespaceStack_;
         std::size_t templateArgumentDepth_{0};
         std::vector<std::unordered_set<std::string>> typeTemplateParameterScopes_;

@@ -42,6 +42,16 @@ namespace rail::frontend
         const auto location = core::SourceLocation{filePath_, line_, column_};
         std::string text;
 
+        const auto isDecimalDigit = [](const char ch)
+        {
+            return std::isdigit(static_cast<unsigned char>(ch)) != 0;
+        };
+
+        const auto isHexDigit = [](const char ch)
+        {
+            return std::isxdigit(static_cast<unsigned char>(ch)) != 0;
+        };
+
         if ((peek() == 'F' || peek() == 'f') && peek(1) == '0' && (peek(2) == 'x' || peek(2) == 'X'))
             text.push_back(advance());
 
@@ -49,8 +59,21 @@ namespace rail::frontend
         {
             text.push_back(advance());
             text.push_back(advance());
-            while (std::isxdigit(static_cast<unsigned char>(peek())))
-                text.push_back(advance());
+            while (!atEnd())
+            {
+                const char c = peek();
+                if (isHexDigit(c))
+                {
+                    text.push_back(advance());
+                    continue;
+                }
+                if (c == '_' && isHexDigit(peek(1)) && !text.empty() && isHexDigit(text.back()))
+                {
+                    text.push_back(advance());
+                    continue;
+                }
+                break;
+            }
             return makeToken(TokenKind::IntegerLiteral, std::move(text), location);
         }
 
@@ -58,7 +81,12 @@ namespace rail::frontend
         while (!atEnd())
         {
             const char c = peek();
-            if (std::isdigit(static_cast<unsigned char>(c)))
+            if (isDecimalDigit(c))
+            {
+                text.push_back(advance());
+                continue;
+            }
+            if (c == '_' && isDecimalDigit(peek(1)) && !text.empty() && isDecimalDigit(text.back()))
             {
                 text.push_back(advance());
                 continue;

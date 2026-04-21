@@ -285,9 +285,6 @@ inline bool operator!=(const TypeRef& lhs, const TypeRef& rhs) noexcept {
         }
         case BuiltinTypeKind::Unknown: base = "any"; break;
     }
-    if (type.collectionLet && (type.kind == BuiltinTypeKind::Array || type.kind == BuiltinTypeKind::Map)) {
-        base += "->let";
-    }
     if (type.structRef && type.kind == BuiltinTypeKind::Class) {
         base += "->struct";
     }

@@ -728,6 +728,17 @@ using namespace detail;
                 if (ctor->targetType.kind == core::BuiltinTypeKind::TypeQuery)
                     ctor->targetType = variable->type;
             }
+            if (variable->arrayExtentExpr)
+            {
+                const auto extentType = analyzeExpr(*variable->arrayExtentExpr);
+                const bool validExtentType = extentType.isInt() || extentType.isUInt() || extentType.isChar() || extentType.isByte();
+                if (!validExtentType)
+                    core::throwDiagnostic(variable->arrayExtentExpr->location, "array extents must be integer expressions");
+                if (!variable->type.isArray())
+                    core::throwDiagnostic(variable->location, "runtime-sized array declarations require an array element type");
+                if (variable->initializer)
+                    core::throwDiagnostic(variable->location, "runtime-sized array declarations do not support initializers yet");
+            }
             if (variable->type.kind == rail::core::BuiltinTypeKind::Class)
             {
                 const auto &klass = requireClass(variable->type.name, variable->location);

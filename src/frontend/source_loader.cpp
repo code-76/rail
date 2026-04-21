@@ -48,8 +48,8 @@
 #include "rail/core/diagnostic.hpp"
 #include "rail/frontend/lexer.hpp"
 #include "rail/frontend/parser.hpp"
-#include "rail/frontend/imports/directives.hpp"
-#include "rail/frontend/imports/graph.hpp"
+#include "rail/frontend/directives.hpp"
+#include "rail/frontend/import_graph.hpp"
 #include "rail/ast/ast.hpp"
 #include "lexer_detail.hpp"
 
@@ -1826,16 +1826,6 @@ namespace rail::frontend
             return std::make_unique<ast::BoolLiteralExpr>(*boolean);
         if (const auto *stringLiteral = dynamic_cast<const ast::StringLiteralExpr *>(&expr))
             return std::make_unique<ast::StringLiteralExpr>(*stringLiteral);
-        if (const auto *interpolated = dynamic_cast<const ast::InterpolatedStringExpr *>(&expr))
-        {
-            auto out = std::make_unique<ast::InterpolatedStringExpr>();
-            out->location = interpolated->location;
-            out->inferredType = cloneTypeRef(interpolated->inferredType);
-            out->textSegments = interpolated->textSegments;
-            for (const auto &item : interpolated->expressions)
-                out->expressions.push_back(cloneExpr(*item));
-            return out;
-        }
         if (const auto *character = dynamic_cast<const ast::CharLiteralExpr *>(&expr))
             return std::make_unique<ast::CharLiteralExpr>(*character);
         if (const auto *nullLiteral = dynamic_cast<const ast::NullLiteralExpr *>(&expr))
@@ -2108,6 +2098,8 @@ namespace rail::frontend
             out->name = variable->name;
             out->type = cloneTypeRef(variable->type);
             out->annotations = variable->annotations;
+            if (variable->arrayExtentExpr)
+                out->arrayExtentExpr = cloneExpr(*variable->arrayExtentExpr);
             if (variable->initializer)
                 out->initializer = cloneExpr(*variable->initializer);
             return out;

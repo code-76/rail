@@ -113,8 +113,22 @@ namespace rail::driver
         return 0;
     }
 
+    int Driver::executeArchiveFlow()
+    {
+        {
+            ScopedPhase phase(trace_, "creating static archive");
+            const int result = createStaticArchive(cli_);
+            if (result != 0)
+                return result;
+        }
+        trace_.finishBuild();
+        return 0;
+    }
+
     int Driver::executeConfiguredFlow()
     {
+        if (shouldCreateStaticArchive(cli_))
+            return executeArchiveFlow();
         loadSources();
         configureSemanticAnalysis();
         analyzeProgram();

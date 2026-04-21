@@ -45,7 +45,6 @@ enum class TokenKind {
     IntegerLiteral,
     FloatingLiteral,
     StringLiteral,
-    InterpolatedStringLiteral,
     CharLiteral,
 
     KwExtern,

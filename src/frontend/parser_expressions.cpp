@@ -22,6 +22,7 @@
 #include "rail/frontend/parser.hpp"
 #include "parser_detail.hpp"
 
+#include <algorithm>
 #include <utility>
 
 #include "rail/core/diagnostic.hpp"
@@ -538,75 +539,6 @@ std::unique_ptr<ast::Expr> cloneExprForMatch(const ast::Expr &expr)
         return node;
     }
 
-    // Function: Parser::promoteToInterpolatedConcat
-    // Area: frontend parsing and source loading.
-    // This declaration marks an executable unit in the compiler and documents the local maintenance boundary.
-    // Inputs, return values, and ownership assumptions are meant to be visible from the signature before you enter the body.
-    // Any change here should preserve the surrounding diagnostics, call ordering, and subsystem invariants unless intentionally revised.
-    // Prefer extending existing helpers and stable data flow rather than adding hidden fallback logic or duplicate side paths.
-    // Keep editor tooling, semantic analysis, parsing, and code generation expectations aligned with what this routine actually does.
-    // Performance matters here mainly through predictability: avoid accidental extra scans, allocations, or repeated lookups.
-    // When this routine participates in error handling, keep messages and recovery points deliberate so regressions stay debuggable.
-    // If you broaden the contract, make the corresponding documentation and tests reflect the same behavior in user-facing examples.
-    // Prefer preserving obvious control flow so future work can audit branches and state changes without reverse engineering intent.
-    // Watch for interactions with cached state, imported symbols, source locations, and cross-file resolution paths.
-    std::unique_ptr<ast::InterpolatedStringExpr> Parser::promoteToInterpolatedConcat(std::unique_ptr<ast::Expr> expr)
-    {
-        auto node = std::make_unique<ast::InterpolatedStringExpr>();
-        node->location = expr->location;
-        node->textSegments.push_back("");
-        appendInterpolatedConcatPart(*node, std::move(expr));
-        return node;
-    }
-
-    // Function: Parser::appendInterpolatedConcatPart
-    // Area: frontend parsing and source loading.
-    // This declaration marks an executable unit in the compiler and documents the local maintenance boundary.
-    // Inputs, return values, and ownership assumptions are meant to be visible from the signature before you enter the body.
-    // Any change here should preserve the surrounding diagnostics, call ordering, and subsystem invariants unless intentionally revised.
-    // Prefer extending existing helpers and stable data flow rather than adding hidden fallback logic or duplicate side paths.
-    // Keep editor tooling, semantic analysis, parsing, and code generation expectations aligned with what this routine actually does.
-    // Performance matters here mainly through predictability: avoid accidental extra scans, allocations, or repeated lookups.
-    // When this routine participates in error handling, keep messages and recovery points deliberate so regressions stay debuggable.
-    // If you broaden the contract, make the corresponding documentation and tests reflect the same behavior in user-facing examples.
-    // Prefer preserving obvious control flow so future work can audit branches and state changes without reverse engineering intent.
-    // Watch for interactions with cached state, imported symbols, source locations, and cross-file resolution paths.
-    // Changes here often affect more than one subsystem, so review nearby call sites before assuming the impact is local.
-    void Parser::appendInterpolatedConcatPart(ast::InterpolatedStringExpr &target, std::unique_ptr<ast::Expr> part)
-    {
-        if (auto *literal = dynamic_cast<ast::StringLiteralExpr *>(part.get()))
-        {
-            if (target.textSegments.empty())
-                target.textSegments.push_back("");
-            target.textSegments.back() += literal->value;
-            return;
-        }
-
-        if (dynamic_cast<ast::InterpolatedStringExpr *>(part.get()) != nullptr)
-        {
-            auto nested = std::unique_ptr<ast::InterpolatedStringExpr>(
-                static_cast<ast::InterpolatedStringExpr *>(part.release()));
-
-            if (target.textSegments.empty())
-                target.textSegments.push_back("");
-
-            if (!nested->textSegments.empty())
-                target.textSegments.back() += nested->textSegments.front();
-
-            for (std::size_t i = 0; i < nested->expressions.size(); ++i)
-            {
-                target.expressions.push_back(std::move(nested->expressions[i]));
-                target.textSegments.push_back(std::move(nested->textSegments[i + 1]));
-            }
-            return;
-        }
-
-        if (target.textSegments.empty())
-            target.textSegments.push_back("");
-
-        target.expressions.push_back(std::move(part));
-        target.textSegments.push_back("");
-    }
 
 
     // Function: Parser::parseMapEntryLiteral
@@ -902,6 +834,7 @@ std::unique_ptr<ast::Expr> cloneExprForMatch(const ast::Expr &expr)
             auto node = std::make_unique<ast::DoubleLiteralExpr>();
             node->location = previous().location;
             std::string text = previous().lexeme;
+            text.erase(std::remove(text.begin(), text.end(), '_'), text.end());
             if (!text.empty() && (text.back() == 'f' || text.back() == 'F'))
             {
                 text.pop_back();
@@ -909,15 +842,18 @@ std::unique_ptr<ast::Expr> cloneExprForMatch(const ast::Expr &expr)
             node->value = std::strtod(text.c_str(), nullptr);
             expr = std::move(node);
         }
-        else if (match(TokenKind::StringLiteral) || match(TokenKind::InterpolatedStringLiteral))
+        else if (match(TokenKind::StringLiteral))
         {
             expr = parseStringLiteralToken(previous());
 
-            while (check(TokenKind::StringLiteral) || check(TokenKind::InterpolatedStringLiteral))
+            while (check(TokenKind::StringLiteral))
             {
-                auto combined = promoteToInterpolatedConcat(std::move(expr));
-                appendInterpolatedConcatPart(*combined, parseStringLiteralToken(advance()));
-                expr = std::move(combined);
+                auto *left = dynamic_cast<ast::StringLiteralExpr *>(expr.get());
+                auto right = parseStringLiteralToken(advance());
+                auto *rightLiteral = dynamic_cast<ast::StringLiteralExpr *>(right.get());
+                if (left == nullptr || rightLiteral == nullptr)
+                    core::throwDiagnostic(previous().location, "invalid string literal sequence");
+                left->value += rightLiteral->value;
             }
         }
         else if (match(TokenKind::CharLiteral))
@@ -1290,113 +1226,9 @@ std::unique_ptr<ast::Expr> cloneExprForMatch(const ast::Expr &expr)
     // Watch for interactions with cached state, imported symbols, source locations, and cross-file resolution paths.
     std::unique_ptr<ast::Expr> Parser::parseStringLiteralToken(const Token &token)
     {
-        if (token.kind == TokenKind::StringLiteral)
-        {
-            auto node = std::make_unique<ast::StringLiteralExpr>();
-            node->location = token.location;
-            node->value = decodeStringEscapes(token.lexeme, token.location);
-            return node;
-        }
-
-        auto node = std::make_unique<ast::InterpolatedStringExpr>();
+        auto node = std::make_unique<ast::StringLiteralExpr>();
         node->location = token.location;
-
-        std::string currentText;
-        const auto &text = token.lexeme;
-
-        for (std::size_t i = 0; i < text.size(); ++i)
-        {
-            if (text[i] != '{')
-            {
-                currentText.push_back(text[i]);
-                continue;
-            }
-
-            node->textSegments.push_back(decodeStringEscapes(currentText, token.location));
-            currentText.clear();
-
-            const auto exprStart = i + 1;
-            std::size_t j = exprStart;
-            int depth = 1;
-            bool inString = false;
-            bool inChar = false;
-            bool escaped = false;
-
-            for (; j < text.size(); ++j)
-            {
-                const char c = text[j];
-                if (escaped)
-                {
-                    escaped = false;
-                    continue;
-                }
-                if ((inString || inChar) && c == '\\')
-                {
-                    escaped = true;
-                    continue;
-                }
-                if (inString)
-                {
-                    if (c == '"')
-                        inString = false;
-                    continue;
-                }
-                if (inChar)
-                {
-                    if (c == '\'')
-                        inChar = false;
-                    continue;
-                }
-                if (c == '"')
-                {
-                    inString = true;
-                    continue;
-                }
-                if (c == '\'')
-                {
-                    inChar = true;
-                    continue;
-                }
-                if (c == '{')
-                {
-                    ++depth;
-                    continue;
-                }
-                if (c == '}')
-                {
-                    --depth;
-                    if (depth == 0)
-                        break;
-                }
-            }
-
-            if (j >= text.size() || depth != 0)
-                core::throwDiagnostic(token.location, "unterminated interpolation in string literal");
-
-            const auto exprText = text.substr(exprStart, j - exprStart);
-            Lexer lexer(filePath_, exprText);
-            auto exprTokens = lexer.tokenize();
-            Parser exprParser(std::move(exprTokens), filePath_);
-            exprParser.knownTypeNames_ = knownTypeNames_;
-            auto embeddedExpr = exprParser.parseExpression();
-            if (!exprParser.atEnd())
-                core::throwDiagnostic(token.location, "invalid expression inside interpolated string");
-            node->expressions.push_back(std::move(embeddedExpr));
-
-            i = j;
-        }
-
-        node->textSegments.push_back(decodeStringEscapes(currentText, token.location));
-
-        if (node->expressions.empty())
-        {
-            auto plain = std::make_unique<ast::StringLiteralExpr>();
-            plain->location = token.location;
-            plain->value = decodeStringEscapes(token.lexeme, token.location);
-            return plain;
-        }
-
+        node->value = decodeStringEscapes(token.lexeme, token.location);
         return node;
     }
-
 }

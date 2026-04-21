@@ -970,8 +970,6 @@ namespace rail::codegen
             auto *ptr = builder_->CreateGlobalStringPtr(escapeString(literal->value));
             return builder_->CreatePointerCast(ptr, llvm::PointerType::get(context_, 0), "str.lit.ptr");
         }
-        if (const auto *interpolated = dynamic_cast<const ast::InterpolatedStringExpr *>(&expr))
-            return emitInterpolatedStringValue(*interpolated);
         if (const auto *variable = dynamic_cast<const ast::VariableExpr *>(&expr))
         {
             if (llvm::Value *overrideValue = lookupScalarValueOverride(variable->name))

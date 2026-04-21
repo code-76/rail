@@ -73,10 +73,10 @@ namespace rail::codegen
         bool emitLLVM{false};
         bool emitObjectOnly{false};
         bool emitShared{false};
-        std::vector<std::string> linkProfiles;
         std::vector<std::string> extraLinkArgs;
-        bool useRailRuntime{false};
-        bool smartLinking{false};
+        std::vector<std::string> forcedSharedRailLibraries;
+        std::vector<std::string> librarySearchPaths;
+        std::vector<std::string> targetFeatureToggles;
         OptimizationMode optimizationMode{OptimizationMode::None};
         BuildProfile buildProfile{BuildProfile::Debug};
         bool aggressiveOptimize{false};
@@ -151,7 +151,6 @@ namespace rail::codegen
         [[nodiscard]] llvm::Value *castValue(llvm::Value *value, const core::TypeRef &from, const core::TypeRef &to);
         [[nodiscard]] llvm::Value *emitArrayLiteralValue(const ast::ArrayLiteralExpr &expr, const core::TypeRef &targetType);
         [[nodiscard]] llvm::Value *emitMapLiteralValue(const ast::MapLiteralExpr &expr, const core::TypeRef &targetType);
-        [[nodiscard]] llvm::Value *emitInterpolatedStringValue(const ast::InterpolatedStringExpr &expr);
         [[nodiscard]] llvm::Value *emitGroupLiteralValue(const ast::ArrayLiteralExpr &expr, const core::TypeRef &targetType);
         [[nodiscard]] llvm::Value *emitDefaultClassValue(const core::TypeRef &targetType);
         [[nodiscard]] llvm::Value *emitConstructorValue(const ast::ConstructorCallExpr &expr);
@@ -219,9 +218,9 @@ namespace rail::codegen
         void emitObjectFile(const std::string &path, bool positionIndependent = false);
         [[nodiscard]] const LoopArrayReadCache *lookupActiveReadCache(const ast::Expr &arrayExpr, const std::string *indexName = nullptr) const;
         [[nodiscard]] const LoopArrayPushCache *lookupActivePushCache(const ast::Expr &arrayExpr) const;
-        [[nodiscard]] std::string buildExtraLinkFlags(const std::vector<std::string> &linkProfiles, const std::vector<std::string> &extraLinkArgs, bool useRailRuntime, bool smartLinking) const;
-        void linkExecutable(const std::string &objectPath, const std::string &outputPath, const std::vector<std::string> &linkProfiles, const std::vector<std::string> &extraLinkArgs, bool useRailRuntime, bool smartLinking) const;
-        void linkSharedLibrary(const std::string &objectPath, const std::string &outputPath, const std::vector<std::string> &linkProfiles, const std::vector<std::string> &extraLinkArgs, bool useRailRuntime, bool smartLinking) const;
+        [[nodiscard]] std::string buildExtraLinkFlags(const std::vector<std::string> &extraLinkArgs, const std::vector<std::string> &forcedSharedRailLibraries, const std::vector<std::string> &librarySearchPaths) const;
+        void linkExecutable(const std::string &objectPath, const std::string &outputPath, const std::vector<std::string> &extraLinkArgs, const std::vector<std::string> &forcedSharedRailLibraries, const std::vector<std::string> &librarySearchPaths) const;
+        void linkSharedLibrary(const std::string &objectPath, const std::string &outputPath, const std::vector<std::string> &extraLinkArgs, const std::vector<std::string> &forcedSharedRailLibraries, const std::vector<std::string> &librarySearchPaths) const;
 
         struct LoopArrayReadCache
         {
@@ -289,6 +288,7 @@ namespace rail::codegen
         bool emitDebugSymbols_{false};
         unsigned compileJobs_{0};
         std::string targetCpu_;
+        std::vector<std::string> targetFeatureToggles_;
         std::unique_ptr<llvm::DIBuilder> debugBuilder_;
         llvm::DICompileUnit *debugCompileUnit_{nullptr};
         llvm::DIScope *currentDebugScope_{nullptr};

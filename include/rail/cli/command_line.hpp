@@ -81,11 +81,15 @@ namespace rail::cli
         bool emitLLVM{false};
         bool emitObjectOnly{false};
         bool emitShared{false};
-        std::vector<std::string> linkProfiles;
+        bool createStaticArchive{false};
+        std::vector<std::string> archiveInputs;
         std::vector<std::string> extraLinkArgs;
-        bool useRailRuntime{false};
-        bool smartLinking{false};
+        std::vector<std::string> forcedSharedRailLibraries;
+        std::vector<std::string> librarySearchPaths;
         std::vector<std::string> importSearchPaths;
+        std::vector<std::string> nativeIncludeSearchPaths;
+        std::vector<std::string> nativeCompileArgs;
+        std::vector<std::string> targetFeatureToggles;
         std::vector<std::string> explicitSourceFiles;
         std::string rootPath;
         bool noRoot{false};

@@ -289,9 +289,30 @@ namespace rail::codegen
         }
     }
 
-    std::string CodeGenerator::buildExtraLinkFlags(const std::vector<std::string> &linkProfiles, const std::vector<std::string> &extraLinkArgs, bool useRailRuntime, bool smartLinking) const
+    std::string CodeGenerator::buildExtraLinkFlags(const std::vector<std::string> &extraLinkArgs, const std::vector<std::string> &forcedSharedRailLibraries, const std::vector<std::string> &librarySearchPaths) const
     {
         std::string flags;
+        std::vector<std::string> groupedStaticArchives;
+        const auto appendLinkInput = [&](const std::string &input)
+        {
+            if (input.empty())
+                return;
+            const auto path = std::filesystem::path(input);
+            if (isStaticArchiveLinkInputExtension(path))
+            {
+                groupedStaticArchives.push_back(quoteShellArg(input));
+                return;
+            }
+            flags += " " + quoteShellArg(input);
+        };
+
+        for (const auto &searchPath : librarySearchPaths)
+        {
+            if (searchPath.empty())
+                continue;
+            flags += " -L" + quoteShellArg(searchPath);
+        }
+
         const bool releaseLike = buildProfile_ == BuildProfile::Release || fastNo_ || stripOutput_;
         if (releaseLike)
         {
@@ -301,21 +322,8 @@ namespace rail::codegen
             if (stripOutput_)
                 flags += " --build-id=none";
         }
-        for (const auto &profile : linkProfiles)
-        {
-            if (profile == "gtk4")
-            {
-                const auto libs = pkgConfigLibsOnly("gtk4");
-                if (libs.empty())
-                    core::throwDiagnostic(core::SourceLocation{}, "pkg-config could not resolve gtk4 linker flags");
-                flags += " " + libs;
-                continue;
-            }
-            core::throwDiagnostic(core::SourceLocation{}, "unsupported -L profile during link: " + profile);
-        }
 
-        const bool preferSharedRailLibs = smartLinking || useRailRuntime;
-        const auto railSupportPlan = discoverRailSupportLinkPlan(usedExternCSymbols_, preferSharedRailLibs);
+        const auto railSupportPlan = discoverRailSupportLinkPlan(usedExternCSymbols_, forcedSharedRailLibraries);
         if (railSupportPlan.usesSharedRailLibs)
         {
             const auto sharedDir = railSharedSearchDir();
@@ -329,24 +337,34 @@ namespace rail::codegen
             }
         }
         for (const auto &input : railSupportPlan.linkInputs)
-            flags += " " + quoteShellArg(input.string());
+            appendLinkInput(input.string());
 
         for (const auto &arg : extraLinkArgs)
         {
             const auto normalized = normalizeLdArg(arg);
             if (normalized.empty())
                 continue;
-            flags += " ";
             const bool rawLinkerFlag = normalized.rfind("-l", 0) == 0 || normalized.rfind("-L", 0) == 0 || normalized.rfind("-rpath", 0) == 0 || normalized[0] == '-';
             if (rawLinkerFlag)
+            {
+                flags += " ";
                 flags += normalized;
-            else
-                flags += quoteShellArg(normalized);
+                continue;
+            }
+            appendLinkInput(normalized);
+        }
+
+        if (!groupedStaticArchives.empty())
+        {
+            flags += " --start-group";
+            for (const auto &archive : groupedStaticArchives)
+                flags += " " + archive;
+            flags += " --end-group";
         }
         return flags;
     }
 
-    void CodeGenerator::linkExecutable(const std::string &objectPath, const std::string &outputPath, const std::vector<std::string> &linkProfiles, const std::vector<std::string> &extraLinkArgs, bool useRailRuntime, bool smartLinking) const
+    void CodeGenerator::linkExecutable(const std::string &objectPath, const std::string &outputPath, const std::vector<std::string> &extraLinkArgs, const std::vector<std::string> &forcedSharedRailLibraries, const std::vector<std::string> &librarySearchPaths) const
     {
 #if defined(_WIN32) || defined(__APPLE__)
         core::throwDiagnostic(core::SourceLocation{}, "ld-based linking is currently supported only on ELF targets");
@@ -363,7 +381,7 @@ namespace rail::codegen
             " " + quoteShellArg(crt1.string()) +
             " " + quoteShellArg(crti.string()) +
             " " + quoteShellArg(objectPath) +
-            buildExtraLinkFlags(linkProfiles, extraLinkArgs, useRailRuntime, smartLinking) +
+            buildExtraLinkFlags(extraLinkArgs, forcedSharedRailLibraries, librarySearchPaths) +
             " -dynamic-linker " + quoteShellArg(dynamicLinker.string()) +
             " -lc -lm " + quoteShellArg(crtn.string());
         if (std::system(command.c_str()) != 0)
@@ -371,7 +389,7 @@ namespace rail::codegen
 #endif
     }
 
-    void CodeGenerator::linkSharedLibrary(const std::string &objectPath, const std::string &outputPath, const std::vector<std::string> &linkProfiles, const std::vector<std::string> &extraLinkArgs, bool useRailRuntime, bool smartLinking) const
+    void CodeGenerator::linkSharedLibrary(const std::string &objectPath, const std::string &outputPath, const std::vector<std::string> &extraLinkArgs, const std::vector<std::string> &forcedSharedRailLibraries, const std::vector<std::string> &librarySearchPaths) const
     {
 #if defined(_WIN32) || defined(__APPLE__)
         core::throwDiagnostic(core::SourceLocation{}, "ld-based shared linking is currently supported only on ELF targets");
@@ -380,7 +398,7 @@ namespace rail::codegen
         const std::string command =
             std::string("ld -shared -o ") + quoteShellArg(outputPath) +
             " " + quoteShellArg(objectPath) +
-            buildExtraLinkFlags(linkProfiles, extraLinkArgs, useRailRuntime, smartLinking) +
+            buildExtraLinkFlags(extraLinkArgs, forcedSharedRailLibraries, librarySearchPaths) +
             " -soname " + quoteShellArg(soname) +
             " -lc -lm";
         if (std::system(command.c_str()) != 0)

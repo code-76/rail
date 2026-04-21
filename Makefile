@@ -23,7 +23,7 @@ BINDIR ?= $(PREFIX)/bin
 RAIL_HOME ?= $(HOME)/.rail
 RAIL_LSP_DIR ?= $(RAIL_HOME)/lsp
 
-LLVM_DIR ?= ./LLVM-22.1.1
+LLVM_DIR ?= ./vendor/LLVM-22.1.1
 LLVM_CONFIG := $(LLVM_DIR)/bin/llvm-config
 
 BUILD_ROOT := build/$(BUILD)
@@ -97,11 +97,13 @@ LLVM_CXXFLAGS = $(filter-out -fno-rtti -fno-exceptions -std=% -Wall -Wextra -Wpe
 LLVM_LINK_RAW = $(shell $(LLVM_CONFIG) --ldflags --libs --system-libs --link-static)
 LLVM_LINK = $(filter-out -lm -lz -lzstd,$(LLVM_LINK_RAW))
 
+ZSTD_PATH ?= ./vendor/zstd/lib/libzstd.a
+
 CPPFLAGS := -Iinclude -I$(LLVM_DIR)/include $(CPP_DEFS)
 CXXFLAGS := -std=c++20 $(OPT_FLAGS) $(WARN_FLAGS) $(LLVM_CXXFLAGS) -fexceptions -frtti -w
 DEPFLAGS := -MMD -MP
 
-LDFLAGS := -static-libstdc++ -static-libgcc -L/usr/local/lib -L/usr/lib -lzstd
+LDFLAGS := -static-libstdc++ -static-libgcc -L/usr/local/lib -L/usr/lib
 
 ifeq ($(ZLIB_STATIC),)
 ZLIB_LINK := -lz
@@ -112,7 +114,7 @@ endif
 LDLIBS := $(LLVM_LINK) \
           -Wl,-Bstatic -lm -Wl,-Bdynamic \
           $(ZLIB_LINK) \
-          -lzstd
+		  $(ZSTD_PATH)
 
 ARFLAGS := rcs
 
@@ -195,7 +197,7 @@ clean:
 
 rebuild: clean build
 
-install: build install-bin install-lsp
+install: install-bin install-lsp
 
 install-bin:
 	$(SUDO) $(INSTALL) -d $(BINDIR)

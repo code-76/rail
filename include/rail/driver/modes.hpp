@@ -31,7 +31,9 @@ namespace rail::driver
     [[nodiscard]] bool outputMustBeExecutable(const rail::cli::CommandLineOptions &cli);
     [[nodiscard]] bool shouldEmitDebugSymbols(const rail::cli::CommandLineOptions &cli);
     [[nodiscard]] bool shouldRunOutput(const rail::cli::CommandLineOptions &cli);
+    [[nodiscard]] bool shouldCreateStaticArchive(const rail::cli::CommandLineOptions &cli);
 
     [[nodiscard]] std::string executableCommand(const std::string &outputPath);
     [[nodiscard]] int runBuiltOutput(const rail::cli::CommandLineOptions &cli);
+    int createStaticArchive(const rail::cli::CommandLineOptions &cli);
 }

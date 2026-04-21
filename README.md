@@ -11,7 +11,7 @@
 **Repository:** `https://github.com/code-76/rail`  
 **Compiler binary:** `railc`  
 **Language server:** `rail-lsp`  
-**Compiler help version string:** `1.0.0 release`
+**Compiler help version string:** `1.1.0 release`
 
 ## Overview
 
@@ -64,7 +64,7 @@ Run a sample program:
 
 ```rail
 pub fn main(): int {
-    println("Hello, Rail 1.0.0");
+    println("Hello, Rail 1.1.0");
     return 0;
 }
 ```

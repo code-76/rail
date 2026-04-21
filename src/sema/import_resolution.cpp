@@ -1,4 +1,4 @@
-#include "rail/sema/imports/resolution.hpp"
+#include "rail/sema/import_resolution.hpp"
 
 #include <algorithm>
 #include <cstdlib>

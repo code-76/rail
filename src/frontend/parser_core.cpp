@@ -270,7 +270,6 @@ using namespace detail;
                 case TokenKind::IntegerLiteral:
                 case TokenKind::FloatingLiteral:
                 case TokenKind::StringLiteral:
-                case TokenKind::InterpolatedStringLiteral:
                 case TokenKind::CharLiteral:
                 case TokenKind::KwExtern:
                 case TokenKind::KwFn:
@@ -332,7 +331,7 @@ using namespace detail;
             ann.location = location;
             ann.gated = false;
             if (match(TokenKind::Bang))
-                core::throwDiagnostic(previous().location, "attributes no longer use '!'; write #[name] directly");
+                core::throwDiagnostic(previous().location, "invalid attribute syntax");
             const std::string rawName = consumeAtom("expected attribute name");
             if (match(TokenKind::LParen))
             {

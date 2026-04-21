@@ -182,30 +182,8 @@ using namespace detail;
             decl->abi = abiName;
             decl->type = parseType();
 
-            bool sawCollectionLet = false;
-            if (match(TokenKind::Arrow))
-            {
-                (void)expect(TokenKind::KwLet, "expected let after '->' in extern variable declaration");
-                if (decl->type.isArray())
-                    core::throwDiagnostic(current().location, "arrays are mutable by default; extern array declarations must not use '->let'");
-                if (!decl->type.isMap())
-                    core::throwDiagnostic(current().location, "extern variable property '->let' requires a map type");
-                sawCollectionLet = true;
-            }
-
             decl->name = expect(TokenKind::Identifier, "expected extern variable name").lexeme;
-
-            if (!sawCollectionLet && match(TokenKind::Arrow))
-            {
-                (void)expect(TokenKind::KwLet, "expected let after '->' in extern variable declaration");
-                if (decl->type.isArray())
-                    core::throwDiagnostic(current().location, "arrays are mutable by default; extern array declarations must not use '->let'");
-                if (!decl->type.isMap())
-                    core::throwDiagnostic(current().location, "extern variable property '->let' requires a map type");
-                sawCollectionLet = true;
-            }
-
-            decl->isMutable = decl->type.isMap() ? sawCollectionLet : true;
+            decl->isMutable = true;
             (void)expect(TokenKind::Semicolon, "expected ';' after extern variable declaration");
             return decl;
         }
@@ -785,7 +763,7 @@ using namespace detail;
                 continue;
             }
             if (match(TokenKind::KwStatic))
-                core::throwDiagnostic(previous().location, "'static' is no longer allowed inside struct methods; use plain method syntax and mark initializer methods with #[CONSTRUCTOR]");
+                core::throwDiagnostic(previous().location, "invalid 'static' modifier in struct method declaration");
             if (match(TokenKind::KwFn))
                 core::throwDiagnostic(previous().location, "'fn' is not allowed inside struct; use plain method syntax");
             if (check(TokenKind::Identifier) && looksLikeLogicalMemberMethodDecl())
@@ -793,7 +771,9 @@ using namespace detail;
                 decl->methods.push_back(parseLogicalTypeMethod(memberIsPrivate, std::move(annotations)));
                 continue;
             }
-            if (check(TokenKind::Identifier) && (index_ + 1) < tokens_.size() && tokens_[index_ + 1].kind == TokenKind::Colon)
+            if (check(TokenKind::Identifier) &&
+                (index_ + 1) < tokens_.size() &&
+                (tokens_[index_ + 1].kind == TokenKind::Colon || tokens_[index_ + 1].kind == TokenKind::LBracket))
             {
                 auto fields = parseClassFields(memberIsPrivate, true, std::move(annotations));
                 for (auto &field : fields)
@@ -855,10 +835,7 @@ using namespace detail;
         if (match(TokenKind::LBracket))
         {
             hasArraySuffix = true;
-            if (!check(TokenKind::IntegerLiteral))
-                core::throwDiagnostic(current().location, "array declarations require a fixed size literal, for example let x[16]: int;");
-            arraySize = static_cast<std::size_t>(parseUnsignedIntegerLiteral(advance()));
-            (void)expect(TokenKind::RBracket, "expected ']' after array declaration size");
+            arraySize = parseFixedArrayExtent("array declarations");
         }
 
         if (match(TokenKind::Colon))
@@ -876,14 +853,24 @@ using namespace detail;
             type = makeSizedArrayType(core::TypeRef{core::BuiltinTypeKind::Unknown, ""}, arraySize);
         }
 
-        if (hasArraySuffix && match(TokenKind::Assign))
+        if (hasArraySuffix)
         {
-            initializer = parseExpression();
-            auto *arrayLiteral = dynamic_cast<ast::ArrayLiteralExpr *>(initializer.get());
-            if (arrayLiteral == nullptr)
-                core::throwDiagnostic(name.location, "array declarations use brace initializers, for example let values[3] = {1, 2, 3};");
-            if (!hasExplicitType && arrayLiteral->elements.empty())
-                core::throwDiagnostic(name.location, "inferred array declarations require at least one value inside '{...}'");
+            const bool sawAssign = match(TokenKind::Assign);
+            if (sawAssign || check(TokenKind::LBrace))
+            {
+                if (!check(TokenKind::LBrace))
+                    core::throwDiagnostic(current().location, "array declarations use brace initializers, for example let values[3]: int = {1, 2, 3};");
+                initializer = parseExpression();
+                auto *arrayLiteral = dynamic_cast<ast::ArrayLiteralExpr *>(initializer.get());
+                if (arrayLiteral == nullptr)
+                    core::throwDiagnostic(name.location, "array declarations use brace initializers, for example let values[3]: int = {1, 2, 3};");
+                if (!hasExplicitType && arrayLiteral->elements.empty())
+                    core::throwDiagnostic(name.location, "inferred array declarations require at least one value inside '{...}'");
+            }
+            else if (!hasExplicitType)
+            {
+                core::throwDiagnostic(name.location, "array declaration without element type requires a brace initializer");
+            }
         }
         else if (!hasArraySuffix)
         {
@@ -947,10 +934,6 @@ using namespace detail;
                 core::throwDiagnostic(name.location, "variable declaration without type requires an initializer");
             }
         }
-        else if (!hasExplicitType)
-        {
-            core::throwDiagnostic(name.location, "array declaration without element type requires a brace initializer");
-        }
 
         auto decl = std::make_unique<ast::GlobalVarDecl>();
         decl->location = name.location;
@@ -967,6 +950,8 @@ using namespace detail;
                 decl->isMutable = false;
         }
         (void)expect(TokenKind::Semicolon, "expected ';' after global variable declaration");
+        if (!decl->isMutable)
+            recordConstIntegerBinding(name.lexeme, decl->initializer.get());
         return decl;
     }
 
@@ -1003,7 +988,7 @@ using namespace detail;
 
                 while (match(TokenKind::Star))
                 {
-                    // Pointer-qualified template parameters such as X*, X[]*, X[]->let*, X** are
+                    // Pointer-qualified template parameters such as X*, X[]*, X** are
                     // accepted as syntax sugar for pointer/array/list-capable placeholders.
                     // The current template system substitutes by identifier name, so the
                     // logical parameter name remains the base identifier.
@@ -1110,21 +1095,9 @@ using namespace detail;
                 arrayType.elementKind = core::BuiltinTypeKind::Unknown;
                 arrayType.elementName.clear();
                 arrayType.elementType = std::make_shared<core::TypeRef>(parameter.type);
-                if (!check(TokenKind::IntegerLiteral))
-                    core::throwDiagnostic(current().location, "parameter arrays require a fixed size literal, for example value?[32]");
                 arrayType.hasArraySize = true;
-                arrayType.arraySize = static_cast<std::size_t>(parseUnsignedIntegerLiteral(advance()));
-                (void)expect(TokenKind::RBracket, "expected ']' after any-array parameter");
+                arrayType.arraySize = parseFixedArrayExtent("parameter arrays");
                 parameter.type = arrayType;
-            }
-            if (match(TokenKind::Arrow))
-            {
-                (void)expect(TokenKind::KwLet, "expected let after '->' in any-parameter properties");
-                if (parameter.type.isArray())
-                    core::throwDiagnostic(parameter.location, "arrays are mutable by default; parameter '->let' is only valid for map parameters");
-                if (!parameter.type.isMap())
-                    core::throwDiagnostic(parameter.location, "parameter property '->let' requires a map parameter");
-                parameter.isCollectionLet = true;
             }
             while (match(TokenKind::Star))
                 ++parameter.type.pointerDepth;
@@ -1138,12 +1111,14 @@ using namespace detail;
 
             if (match(TokenKind::LParen))
             {
+                if (match(TokenKind::KwConst))
+                    parameter.isMutable = false;
                 const auto &name = (match(TokenKind::KwSelf) ? previous() : expect(TokenKind::Identifier, "expected parameter name"));
                 parameter.location = name.location;
                 parameter.name = name.lexeme;
 
                 if (check(TokenKind::LBracket))
-                    core::throwDiagnostic(current().location, "parameter arrays require a fixed-size type, for example name: char[32]");
+                    core::throwDiagnostic(current().location, "parameter arrays must be declared after the parameter name, for example name[32]: char or argv[]: char*");
 
                 if (match(TokenKind::Question))
                 {
@@ -1153,15 +1128,6 @@ using namespace detail;
                 {
                     (void)expect(TokenKind::Colon, "expected ':' or '?' in variadic parameter declaration");
                     parameter.type = parseType();
-                    if (match(TokenKind::Arrow))
-                    {
-                        (void)expect(TokenKind::KwLet, "expected let after '->' in parameter properties");
-                        if (parameter.type.isArray())
-                            core::throwDiagnostic(parameter.location, "arrays are mutable by default; parameter '->let' is only valid for map parameters");
-                        if (!parameter.type.isMap())
-                            core::throwDiagnostic(parameter.location, "parameter property '->let' requires a map parameter");
-                        parameter.isCollectionLet = true;
-                    }
                     while (match(TokenKind::Star))
                         ++parameter.type.pointerDepth;
                 }
@@ -1176,17 +1142,29 @@ using namespace detail;
             return parameter;
         }
 
-        const auto &name = (match(TokenKind::KwSelf) ? previous() : expect(TokenKind::Identifier, "expected parameter name"));
-
         ast::Parameter parameter;
+        if (match(TokenKind::KwConst))
+            parameter.isMutable = false;
+
+        const auto &name = (match(TokenKind::KwSelf) ? previous() : expect(TokenKind::Identifier, "expected parameter name"));
         parameter.location = name.location;
         parameter.name = name.lexeme;
 
         bool hasArraySuffix = false;
+        bool hasFixedArraySize = false;
+        std::size_t arraySize = 0;
         if (match(TokenKind::LBracket))
         {
             hasArraySuffix = true;
-            (void)expect(TokenKind::RBracket, "expected ']' after array parameter name");
+            if (!check(TokenKind::RBracket))
+            {
+                arraySize = parseFixedArrayExtent("parameter arrays");
+                hasFixedArraySize = true;
+            }
+            else
+            {
+                (void)expect(TokenKind::RBracket, "expected ']' after array parameter name");
+            }
         }
 
         if (match(TokenKind::Question))
@@ -1206,7 +1184,7 @@ using namespace detail;
 
         parameter.type = parseType();
         if (parameter.type.isArray())
-            core::throwDiagnostic(parameter.location, "parameter array types must place [] after the parameter name");
+            core::throwDiagnostic(parameter.location, "parameter arrays must be declared as name[]: type");
         if (hasArraySuffix)
         {
             core::TypeRef arrayType{};
@@ -1214,18 +1192,9 @@ using namespace detail;
             arrayType.elementKind = parameter.type.kind;
             arrayType.elementName = parameter.type.name;
             arrayType.elementType = std::make_shared<core::TypeRef>(parameter.type);
-            arrayType.hasArraySize = false;
+            arrayType.hasArraySize = hasFixedArraySize;
+            arrayType.arraySize = arraySize;
             parameter.type = arrayType;
-        }
-
-        if (match(TokenKind::Arrow))
-        {
-            (void)expect(TokenKind::KwLet, "expected let after '->' in parameter properties");
-            if (parameter.type.isArray())
-                core::throwDiagnostic(parameter.location, "arrays are mutable by default; parameter '->let' is only valid for map parameters");
-            if (!parameter.type.isMap())
-                core::throwDiagnostic(parameter.location, "parameter property '->let' requires a map parameter");
-            parameter.isCollectionLet = true;
         }
 
         while (match(TokenKind::Star))
@@ -1252,8 +1221,27 @@ using namespace detail;
         std::vector<ast::FieldDecl> fields;
         while (true)
         {
+            const auto makeSizedArrayType = [](const core::TypeRef &elementType, std::size_t size)
+            {
+                core::TypeRef arrayType{};
+                arrayType.kind = core::BuiltinTypeKind::Array;
+                arrayType.elementKind = elementType.kind;
+                arrayType.elementName = elementType.name;
+                arrayType.elementType = std::make_shared<core::TypeRef>(elementType);
+                arrayType.hasArraySize = true;
+                arrayType.arraySize = size;
+                return arrayType;
+            };
+
             ast::FieldDecl field;
             const auto &name = expect(TokenKind::Identifier, "expected field name");
+            bool hasArraySuffix = false;
+            std::size_t arraySize = 0;
+            if (match(TokenKind::LBracket))
+            {
+                hasArraySuffix = true;
+                arraySize = parseFixedArrayExtent("struct field arrays");
+            }
             (void)expect(TokenKind::Colon, "expected : after field name");
             field.location = name.location;
             field.isPrivate = isPrivate;
@@ -1266,14 +1254,12 @@ using namespace detail;
                     field.isMutable = false;
             }
             field.type = parseType();
-            if (field.type.isArray() && field.type.collectionLet)
-                core::throwDiagnostic(field.location, "array fields inside structs must not use '->let'; arrays are mutable by default and still require a fixed size");
+            if (field.type.isArray())
+                core::throwDiagnostic(field.location, "struct field arrays must place the element type after ':'");
+            if (hasArraySuffix)
+                field.type = makeSizedArrayType(field.type, arraySize);
             if (match(TokenKind::Arrow))
-            {
-                auto __tmpInit = parseDeclarationInitializer(field.type);
-                if (dynamic_cast<ast::NullLiteralExpr *>(__tmpInit.get()) == nullptr)
-                    field.initializer = __tmpInit.release();
-            }
+                core::throwDiagnostic(previous().location, "struct fields cannot have an initializer");
             fields.push_back(field);
             if (!match(TokenKind::Comma))
                 break;
@@ -1296,14 +1282,39 @@ using namespace detail;
     // Watch for interactions with cached state, imported symbols, source locations, and cross-file resolution paths.
     ast::FieldDecl Parser::parseGroupField()
     {
+        const auto makeSizedArrayType = [](const core::TypeRef &elementType, std::size_t size)
+        {
+            core::TypeRef arrayType{};
+            arrayType.kind = core::BuiltinTypeKind::Array;
+            arrayType.elementKind = elementType.kind;
+            arrayType.elementName = elementType.name;
+            arrayType.elementType = std::make_shared<core::TypeRef>(elementType);
+            arrayType.hasArraySize = true;
+            arrayType.arraySize = size;
+            return arrayType;
+        };
+
         ast::FieldDecl field;
         const auto &name = expect(TokenKind::Identifier, "expected field name");
+        bool hasArraySuffix = false;
+        std::size_t arraySize = 0;
+        if (match(TokenKind::LBracket))
+        {
+            hasArraySuffix = true;
+            arraySize = parseFixedArrayExtent("group field arrays");
+        }
         (void)expect(TokenKind::Colon, "expected ':' after field name");
         field.location = name.location;
         field.isPrivate = false;
         field.isMutable = true;
         field.name = name.lexeme;
         field.type = parseType();
+        if (field.type.isArray())
+            core::throwDiagnostic(field.location, "group field arrays must place the element type after ':'");
+        if (hasArraySuffix)
+            field.type = makeSizedArrayType(field.type, arraySize);
+        if (match(TokenKind::Arrow))
+            core::throwDiagnostic(previous().location, "struct fields cannot have an initializer");
         return field;
     }
 
@@ -1434,30 +1445,8 @@ using namespace detail;
             field.abi = abiName;
             field.type = parseType();
 
-            bool sawCollectionLet = false;
-            if (match(TokenKind::Arrow))
-            {
-                (void)expect(TokenKind::KwLet, "expected let after '->' in extern field declaration");
-                if (field.type.isArray())
-                    core::throwDiagnostic(current().location, "arrays are mutable by default; extern array fields must not use '->let'");
-                if (!field.type.isMap())
-                    core::throwDiagnostic(current().location, "extern field property '->let' requires a map type");
-                sawCollectionLet = true;
-            }
-
             field.name = expect(TokenKind::Identifier, "expected extern field name").lexeme;
-
-            if (!sawCollectionLet && match(TokenKind::Arrow))
-            {
-                (void)expect(TokenKind::KwLet, "expected let after '->' in extern field declaration");
-                if (field.type.isArray())
-                    core::throwDiagnostic(current().location, "arrays are mutable by default; extern array fields must not use '->let'");
-                if (!field.type.isMap())
-                    core::throwDiagnostic(current().location, "extern field property '->let' requires a map type");
-                sawCollectionLet = true;
-            }
-
-            field.isMutable = field.type.isMap() ? sawCollectionLet : true;
+            field.isMutable = true;
             (void)expect(TokenKind::Semicolon, "expected ';' after extern field declaration");
             decl.fields.push_back(std::move(field));
             return;

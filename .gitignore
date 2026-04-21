@@ -11,5 +11,5 @@ build/
 .cache
 compile_commands.json
 
-LLVM-22.1.1/bin
-LLVM-22.1.1/lib
+vendor/LLVM-22.1.1/bin
+vendor/LLVM-22.1.1/lib

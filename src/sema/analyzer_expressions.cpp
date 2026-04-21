@@ -31,7 +31,7 @@
 #include <unordered_set>
 
 #include "rail/core/diagnostic.hpp"
-#include "rail/sema/imports/resolution.hpp"
+#include "rail/sema/import_resolution.hpp"
 
 namespace rail::sema
 {
@@ -155,60 +155,6 @@ namespace
             return expr.inferredType = core::TypeRef{core::BuiltinTypeKind::Bool, ""};
         if (dynamic_cast<ast::StringLiteralExpr *>(&expr) != nullptr)
             return expr.inferredType = makeCharPointerType();
-        if (auto *interpolated = dynamic_cast<ast::InterpolatedStringExpr *>(&expr))
-        {
-            for (const auto &embedded : interpolated->expressions)
-            {
-                const auto type = analyzeExpr(*embedded);
-                const bool supported = type.isNumeric() || type.isBool() || type.isChar() || type.isPointer() || type.kind == core::BuiltinTypeKind::Unknown || type.isString();
-                if (!supported)
-                    core::throwDiagnostic(embedded->location, "interpolated string expression has unsupported type: " + core::toString(type));
-            }
-            return expr.inferredType = makeCharPointerType();
-        }
-        if (auto *ctor = dynamic_cast<ast::ConstructorCallExpr *>(&expr))
-        {
-            ctor->targetType = resolveTypeQuery(ctor->targetType, ctor->location);
-            resolveUsingQualifiedType(ctor->targetType, ctor->location.file);
-            ctor->targetType = resolveAliasType(ctor->targetType, ctor->location);
-            validateKnownType(ctor->targetType, ctor->location);
-
-            const auto &klass = requireClass(ctor->targetType.name, ctor->location);
-            emitClassWarningsHelper(klass, ctor->location, emittedAnnotationWarnings_);
-            ctor->targetType.name = klass.name;
-
-            std::vector<core::TypeRef> ctorArgumentTypes;
-            ctorArgumentTypes.reserve(ctor->arguments.size());
-            for (auto &argument : ctor->arguments)
-                ctorArgumentTypes.push_back(analyzeExpr(*argument));
-
-            const ast::MemberFunctionDecl *decl = nullptr;
-            if (klass.requiresInitializer && ctor->initializerMethod.empty())
-                core::throwDiagnostic(ctor->location, "struct '" + klass.name + "' requires a static initializer call with '::'");
-            std::string callableName = shortClassName(klass.name);
-            if (!ctor->initializerMethod.empty())
-                callableName = ctor->initializerMethod;
-
-            decl = findConstructor(klass, callableName, ctorArgumentTypes, ctor->location);
-
-            if (decl == nullptr)
-            {
-                if (!ctor->initializerMethod.empty())
-                    core::throwDiagnostic(ctor->location, "unknown type initializer method '" + callableName + "' for type '" + klass.name + "'");
-                if (!ctor->arguments.empty())
-                    core::throwDiagnostic(ctor->location, "type '" + klass.name + "' has no constructor but arguments were provided");
-                return expr.inferredType = ctor->targetType;
-            }
-
-            if (!ctor->initializerMethod.empty())
-            {
-                const bool isInitializer = hasAnnotation(decl->annotations, "struct", "Initializer") || hasAnnotation(decl->annotations, "struct", "Initialize");
-                if (!isInitializer)
-                    core::throwDiagnostic(ctor->location, "type initializer syntax requires #[CONSTRUCTOR] on method '" + callableName + "' in type '" + klass.name + "'");
-            }
-
-            return expr.inferredType = ctor->targetType;
-        }
         if (auto *objectInit = dynamic_cast<ast::ObjectInitExpr *>(&expr))
         {
             objectInit->targetType = resolveTypeQuery(objectInit->targetType, objectInit->location);
@@ -330,6 +276,9 @@ namespace
         }
         if (auto *variable = dynamic_cast<ast::VariableExpr *>(&expr))
         {
+            if (hasTopLevelNamespaceSeparator(variable->name))
+                variable->name = expandQualifiedAlias(variable->name, variable->location);
+
             if (const auto enumPos = variable->name.rfind("::"); enumPos != std::string::npos)
             {
                 const std::string enumOwner = variable->name.substr(0, enumPos);

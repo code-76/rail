@@ -15,7 +15,7 @@
 set -euo pipefail
 
 URL="https://github.com/code-76/rail/releases/download/LLVM-Pre-build-1.0/rail-linux-pre-compiled-llvm-x86_64.tar.gz"
-DEST="LLVM-22.1.1"
+DEST="vendor/LLVM-22.1.1"
 TMP="$(mktemp -d)"
 
 cleanup() {

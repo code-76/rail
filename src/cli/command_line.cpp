@@ -55,7 +55,7 @@ namespace rail::cli
 {
     namespace
     {
-        constexpr const char *kRailVersion = "1.0.0";
+        constexpr const char *kRailVersion = "1.1.0";
 
         constexpr const char *RESET = "\033[0m";
         constexpr const char *BOLD = "\033[1m";
@@ -127,6 +127,11 @@ namespace rail::cli
 #else
                 return input.stem().string() + ".so";
 #endif
+            }
+            if (options.createStaticArchive)
+            {
+                const auto archiveStem = input.stem().string().empty() ? std::string("rail") : input.stem().string();
+                return "lib" + archiveStem + ".a";
             }
             return input.stem().string();
         }
@@ -235,6 +240,129 @@ namespace rail::cli
             options.targetCpu = raw;
         }
 
+        struct HelpRequest
+        {
+            bool matched{false};
+            unsigned page{1};
+        };
+
+        [[nodiscard]] std::optional<unsigned> tryParsePositivePageNumber(const std::string &raw)
+        {
+            if (raw.empty() || !std::all_of(raw.begin(), raw.end(), [](unsigned char ch)
+                                            { return std::isdigit(ch) != 0; }))
+                return std::nullopt;
+            const unsigned long parsed = std::stoul(raw);
+            if (parsed == 0)
+                return std::nullopt;
+            return static_cast<unsigned>(parsed);
+        }
+
+        [[nodiscard]] HelpRequest parseHelpRequest(const std::string &arg)
+        {
+            const auto parseSuffix = [](const std::string &suffix) -> unsigned
+            {
+                if (suffix.empty())
+                    return 1;
+                if (suffix.front() != ':')
+                    throw std::runtime_error("invalid help selector; use --help or --help:page=<n>");
+
+                std::optional<unsigned> page;
+                std::size_t cursor = 1;
+                while (cursor < suffix.size())
+                {
+                    const auto equals = suffix.find('=', cursor);
+                    if (equals == std::string::npos)
+                        throw std::runtime_error("invalid help selector; expected key=value after ':'");
+                    const auto next = suffix.find(':', equals + 1);
+                    const std::string key = suffix.substr(cursor, equals - cursor);
+                    const std::string value = next == std::string::npos
+                                                  ? suffix.substr(equals + 1)
+                                                  : suffix.substr(equals + 1, next - (equals + 1));
+                    if (key.empty() || value.empty())
+                        throw std::runtime_error("invalid help selector; expected non-empty key=value pair");
+                    if (key == "page")
+                    {
+                        const auto parsedPage = tryParsePositivePageNumber(value);
+                        if (!parsedPage)
+                            throw std::runtime_error("invalid help page: " + value);
+                        page = *parsedPage;
+                    }
+                    else
+                    {
+                        throw std::runtime_error("unknown help selector: " + key);
+                    }
+
+                    if (next == std::string::npos)
+                        break;
+                    cursor = next + 1;
+                }
+                return page.value_or(1u);
+            };
+
+            if (arg.rfind("--help", 0) == 0)
+                return HelpRequest{true, parseSuffix(arg.substr(6))};
+            if (arg.rfind("-h", 0) == 0)
+                return HelpRequest{true, parseSuffix(arg.substr(2))};
+            return HelpRequest{};
+        }
+
+        [[nodiscard]] bool pathLooksAbsolute(const std::string &value)
+        {
+            return !value.empty() && std::filesystem::path(value).is_absolute();
+        }
+
+        void addImportAliasPath(CommandLineOptions &options, const std::string &path)
+        {
+            if (path.empty())
+                throw std::runtime_error("missing value after -I");
+            if (pathLooksAbsolute(path))
+            {
+                options.nativeIncludeSearchPaths.push_back(path);
+                options.nativeCompileArgs.push_back("-I" + path);
+                return;
+            }
+            if (options.rootPath.empty())
+                options.rootPath = path;
+            options.importSearchPaths.push_back(path);
+        }
+
+        struct ParsedMachineFlag
+        {
+            bool matched{false};
+            std::string featureToggle;
+            std::string cpuOverride;
+            std::string passthroughArg;
+        };
+
+        [[nodiscard]] ParsedMachineFlag parseMachineFlag(const std::string &arg)
+        {
+            if (arg.rfind("-m", 0) != 0 || arg.size() <= 2)
+                return {};
+
+            ParsedMachineFlag out;
+            out.matched = true;
+            const std::string body = arg.substr(2);
+            const auto equals = body.find('=');
+            if (equals == std::string::npos)
+            {
+                if (body.rfind("no-", 0) == 0 && body.size() > 3)
+                    out.featureToggle = "-" + body.substr(3);
+                else
+                    out.featureToggle = "+" + body;
+                return out;
+            }
+
+            const std::string key = lowercase(body.substr(0, equals));
+            const std::string value = body.substr(equals + 1);
+            if (value.empty())
+                throw std::runtime_error("missing value after " + arg.substr(0, arg.find('=') + 1));
+            if (key == "arch" || key == "cpu" || key == "tune")
+                out.cpuOverride = value;
+            else
+                out.passthroughArg = arg;
+            return out;
+        }
+
         // Function: printHelp
         // Area: command-line configuration and entry handling.
         // This definition is a named execution boundary in the compiler and is documented so maintenance does not depend on guesswork.
@@ -246,8 +374,30 @@ namespace rail::cli
         // Prefer extending the existing helper graph instead of creating parallel paths that slowly diverge in diagnostics or semantics.
         // If this function feeds another subsystem, review the adjacent contracts before assuming the change is locally contained.
         // The goal of these comments is practical maintenance guidance, not a restatement of the symbol name.
-        void printHelp()
+        void printHelp(unsigned page = 1)
         {
+            if (page == 2)
+            {
+                std::cout
+                    << BOLD << CYAN << "Rail Compiler" << RESET << " " << DIM << "(" << kRailVersion << " release)" << RESET << "\n"
+                    << BOLD << BLUE << "Help page 2" << RESET << "\n\n"
+                    << BOLD << "Native toolchain compatibility:" << RESET << "\n"
+                    << "  " << YELLOW << "-I<absolute-path>" << RESET << "   Accept native include directories from external tooling such as pkg-config\n"
+                    << "  " << YELLOW << "-isystem <path>" << RESET << "    Accept system include directories from external tooling\n"
+                    << "  " << YELLOW << "-Dname[=value]" << RESET << "     Accept native preprocessor definitions for external-tool compatibility\n"
+                    << "  " << YELLOW << "-Uname" << RESET << "             Accept native preprocessor undefines for external-tool compatibility\n"
+                    << "  " << YELLOW << "-m<feature> / -mno-<feature>" << RESET << "  Map target feature toggles into LLVM target features\n"
+                    << "  " << YELLOW << "-march=<cpu>, -mcpu=<cpu>, -mtune=<cpu>" << RESET << "  Feed native CPU selection into Rail target configuration\n"
+                    << "  " << YELLOW << "-f..." << RESET << "               Accept native compile flags for external-tool compatibility\n"
+                    << "  " << YELLOW << "-pthread" << RESET << "            Preserve pthread-aware linkage through the final native link step\n"
+                    << "  " << YELLOW << "-Wl,..." << RESET << "            Forward raw linker options to the final native link step\n"
+                    << "  " << YELLOW << "-Xlinker <arg>" << RESET << "       Forward one raw linker argument to the final native link step\n\n"
+                    << BOLD << "Help navigation:" << RESET << "\n"
+                    << "  " << YELLOW << "--help:page=<n>" << RESET << "    Open a specific help page\n"
+                    << "  " << YELLOW << "-h:page=<n>" << RESET << "         Short form for help-page selection\n\n";
+                return;
+            }
+
             std::cout
                 << BOLD << CYAN << "Rail Compiler" << RESET << " " << DIM << "(" << kRailVersion << " release)" << RESET << "\n\n"
                 << BOLD << "Usage:" << RESET << "\n"
@@ -271,22 +421,22 @@ namespace rail::cli
                 << "  " << YELLOW << "--emit-llvm" << RESET << "        Emit LLVM IR (.ll)\n"
                 << "  " << YELLOW << "-obj / -c" << RESET << "         Emit object file\n"
                 << "  " << YELLOW << "--shared" << RESET << "           Build shared library (.so/.dll/.dylib)\n"
+                << "  " << YELLOW << "-ar" << RESET << "               Archive object inputs into a static library (.a)\n"
                 << "  " << YELLOW << "--root <path>" << RESET << "      Set project root for module discovery\n"
+                << "  " << YELLOW << "-I<path>" << RESET << "            Add Rail import path; relative paths also act as a root alias when no root is set\n"
                 << "  " << YELLOW << "--no-root" << RESET << "          Disable automatic project-root module discovery\n"
                 << "  " << YELLOW << "--no-implicit" << RESET << "      Disable implicit use injection\n"
                 << "  " << YELLOW << "-W<name>" << RESET << "           Enable gated #[warning(\"name\", \"message\")] diagnostics\n"
                 << "  " << YELLOW << "-Werror" << RESET << "            Treat warnings as errors\n\n"
                 << BOLD << BLUE << "Linking:" << RESET << "\n"
-                << "  " << YELLOW << "-L=<profile>" << RESET << "      Extra link profile (e.g. gtk4)\n"
-                << "  " << YELLOW << "-cl <file>" << RESET << "        Statically link object/archive\n"
-                << "  " << YELLOW << "-ld<path>" << RESET << "          Add linker search directory\n"
-                << "  " << YELLOW << "-l<name>" << RESET << "          Link native library\n"
-                << "  " << YELLOW << "-d" << RESET << "                 Link shared libs from ~/.rail/shared and ~/.rail/static\n"
-                << "  " << YELLOW << "-sl" << RESET << "                Smart static/dynamic linking\n\n"
+                << "  " << YELLOW << "-L<path>" << RESET << "           Add native linker search directory\n"
+                << "  " << YELLOW << "-L <path>" << RESET << "          Add native linker search directory\n"
+                << "  " << YELLOW << "-l<name>" << RESET << "          Link native system library (for example -lcairo, -lSDL2)\n"
+                << "  " << YELLOW << "-fl<name>" << RESET << "          Force ~/.rail/shared/lib<name>.so for a Rail support library\n\n"
                 << BOLD << BLUE << "General:" << RESET << "\n"
                 << "  " << YELLOW << "--version, -v" << RESET << "     Show compiler version\n"
-                << "  " << YELLOW << "--silence" << RESET << "            Silence legacy progress output (compat)\n"
-                << "  " << YELLOW << "--verbose" << RESET << "            Emit detailed phase timings, LLVM verification, and richer fatal context\n"
+                << "  " << YELLOW << "--silence" << RESET << "        Silence legacy progress output (compat)\n"
+                << "  " << YELLOW << "--verbose" << RESET << "        Emit detailed phase timings, LLVM verification, and richer fatal context\n"
                 << "  " << YELLOW << "--license, -lic" << RESET << "   Show license\n"
                 << "  " << YELLOW << "--author, -aut" << RESET << "    Show author (Code-76)\n\n"
                 << BOLD << BLUE << "Examples:" << RESET << "\n"
@@ -341,6 +491,15 @@ namespace rail::cli
     CommandLineOptions parseCommandLine(int argc, char **argv)
     {
         CommandLineOptions options;
+        bool preScannedArchiveMode = false;
+        for (int scan = 1; scan < argc; ++scan)
+        {
+            if (std::string(argv[scan]) == "-ar")
+            {
+                preScannedArchiveMode = true;
+                break;
+            }
+        }
 
         int startIndex = 1;
         if (argc > 1)
@@ -362,9 +521,9 @@ namespace rail::cli
         {
             const std::string arg = argv[i];
 
-            if (arg == "--help" || arg == "-h")
+            if (const auto help = parseHelpRequest(arg); help.matched)
             {
-                printHelp();
+                printHelp(help.page);
                 std::exit(0);
             }
 
@@ -423,15 +582,9 @@ namespace rail::cli
                 continue;
             }
 
-            if (arg == "-d")
+            if (arg == "-ar")
             {
-                options.useRailRuntime = true;
-                continue;
-            }
-
-            if (arg == "-sl")
-            {
-                options.smartLinking = true;
+                options.createStaticArchive = true;
                 continue;
             }
 
@@ -444,6 +597,30 @@ namespace rail::cli
             if (arg == "-fstrip")
             {
                 options.stripOutput = true;
+                continue;
+            }
+
+            if (arg == "-fl")
+            {
+                if (i + 1 >= argc)
+                    throw std::runtime_error("missing value after -fl");
+                std::string library = argv[++i];
+                if (!library.empty() && library[0] == '=')
+                    library.erase(library.begin());
+                if (library.empty())
+                    throw std::runtime_error("missing value after -fl");
+                options.forcedSharedRailLibraries.push_back(library);
+                continue;
+            }
+
+            if (arg.rfind("-fl", 0) == 0 && arg.size() > 3)
+            {
+                std::string library = arg.substr(3);
+                if (!library.empty() && library[0] == '=')
+                    library.erase(library.begin());
+                if (library.empty())
+                    throw std::runtime_error("missing value after -fl");
+                options.forcedSharedRailLibraries.push_back(library);
                 continue;
             }
 
@@ -552,34 +729,20 @@ namespace rail::cli
                 continue;
             }
 
-            if (arg == "-I" || (arg.rfind("-I", 0) == 0 && arg.size() > 1))
-                throw std::runtime_error("-I is not part of the current Rail CLI; use --root=<path>, explicit .rr files, or --no-root");
-
-            if (arg == "-cl")
+            if (arg == "-I")
             {
                 if (i + 1 >= argc)
-                    throw std::runtime_error("missing value after -cl");
-                options.extraLinkArgs.push_back(argv[++i]);
+                    throw std::runtime_error("missing value after -I");
+                addImportAliasPath(options, argv[++i]);
                 continue;
             }
 
-            if (arg.rfind("-cl", 0) == 0 && arg.size() > 3)
+            if (arg.rfind("-I", 0) == 0 && arg.size() > 2)
             {
-                std::string input = arg.substr(3);
-                if (!input.empty() && input[0] == '=')
-                    input.erase(input.begin());
-                if (input.empty())
-                    throw std::runtime_error("missing value after -cl");
-                options.extraLinkArgs.push_back(input);
-                continue;
-            }
-
-            if (arg.rfind("-L=", 0) == 0)
-            {
-                const std::string profile = arg.substr(3);
-                if (profile != "gtk4")
-                    throw std::runtime_error("unsupported -L profile: " + profile + " (currently only gtk4)");
-                options.linkProfiles.push_back(profile);
+                std::string includePath = arg.substr(2);
+                if (!includePath.empty() && includePath.front() == '=')
+                    includePath.erase(includePath.begin());
+                addImportAliasPath(options, includePath);
                 continue;
             }
 
@@ -600,22 +763,90 @@ namespace rail::cli
                 continue;
             }
 
-            if (arg == "-ld")
+
+            if (arg == "-L")
             {
                 if (i + 1 >= argc)
-                    throw std::runtime_error("missing value after -ld");
-                options.extraLinkArgs.push_back(std::string("-L") + argv[++i]);
+                    throw std::runtime_error("missing value after -L");
+                std::string directory = argv[++i];
+                if (directory.empty())
+                    throw std::runtime_error("missing value after -L");
+                options.librarySearchPaths.push_back(directory);
                 continue;
             }
 
-            if (arg.rfind("-ld", 0) == 0 && arg.size() > 3)
+            if (arg.rfind("-L", 0) == 0 && arg.size() > 2)
             {
-                std::string directory = arg.substr(3);
+                std::string directory = arg.substr(2);
                 if (!directory.empty() && directory[0] == '=')
-                    directory.erase(directory.begin());
+                    throw std::runtime_error("unsupported option form: -L=...; use -L<path> or -L <path>");
                 if (directory.empty())
-                    throw std::runtime_error("missing value after -ld");
-                options.extraLinkArgs.push_back(std::string("-L") + directory);
+                    throw std::runtime_error("missing value after -L");
+                options.librarySearchPaths.push_back(directory);
+                continue;
+            }
+
+            if (arg == "-pthread")
+            {
+                options.nativeCompileArgs.push_back(arg);
+                options.extraLinkArgs.push_back("-lpthread");
+                continue;
+            }
+
+            if (arg == "-Xlinker")
+            {
+                if (i + 1 >= argc)
+                    throw std::runtime_error("missing value after -Xlinker");
+                options.extraLinkArgs.push_back(std::string("-Wl,") + argv[++i]);
+                continue;
+            }
+
+            if (arg == "-isystem")
+            {
+                if (i + 1 >= argc)
+                    throw std::runtime_error("missing value after -isystem");
+                const std::string path = argv[++i];
+                options.nativeIncludeSearchPaths.push_back(path);
+                options.nativeCompileArgs.push_back("-isystem");
+                options.nativeCompileArgs.push_back(path);
+                continue;
+            }
+
+            if (arg.rfind("-isystem", 0) == 0 && arg.size() > 8)
+            {
+                const std::string path = arg.substr(8);
+                if (path.empty())
+                    throw std::runtime_error("missing value after -isystem");
+                options.nativeIncludeSearchPaths.push_back(path);
+                options.nativeCompileArgs.push_back(arg);
+                continue;
+            }
+
+            if (arg.rfind("-D", 0) == 0 && arg.size() > 2)
+            {
+                options.nativeCompileArgs.push_back(arg);
+                continue;
+            }
+
+            if (arg.rfind("-U", 0) == 0 && arg.size() > 2)
+            {
+                options.nativeCompileArgs.push_back(arg);
+                continue;
+            }
+
+            if (const auto machineFlag = parseMachineFlag(arg); machineFlag.matched)
+            {
+                options.nativeCompileArgs.push_back(arg);
+                if (!machineFlag.featureToggle.empty())
+                    options.targetFeatureToggles.push_back(machineFlag.featureToggle);
+                if (!machineFlag.cpuOverride.empty())
+                    applyCpuOption(options, machineFlag.cpuOverride);
+                continue;
+            }
+
+            if (arg.rfind("-f", 0) == 0 && arg.size() > 2)
+            {
+                options.nativeCompileArgs.push_back(arg);
                 continue;
             }
 
@@ -626,18 +857,33 @@ namespace rail::cli
                     options.extraLinkArgs.push_back(arg);
                     continue;
                 }
+                if (arg.rfind("-Wl,", 0) == 0)
+                {
+                    options.extraLinkArgs.push_back(arg);
+                    continue;
+                }
                 throw std::runtime_error("unknown option: " + arg);
+            }
+
+            if (looksLikeLinkInput(arg))
+            {
+                if (preScannedArchiveMode || options.createStaticArchive)
+                {
+                    options.archiveInputs.push_back(arg);
+                    continue;
+                }
+                if (options.inputPath.empty())
+                {
+                    options.inputPath = arg;
+                    continue;
+                }
+                options.extraLinkArgs.push_back(arg);
+                continue;
             }
 
             if (options.inputPath.empty())
             {
                 options.inputPath = arg;
-                continue;
-            }
-
-            if (looksLikeLinkInput(arg))
-            {
-                options.extraLinkArgs.push_back(arg);
                 continue;
             }
 
@@ -651,7 +897,20 @@ namespace rail::cli
             throw std::runtime_error("unrecognized positional input: " + arg);
         }
 
-        if (options.inputPath.empty())
+        if (options.createStaticArchive)
+        {
+            if (options.emitLLVM || options.emitObjectOnly || options.emitShared)
+                throw std::runtime_error("-ar cannot be combined with --emit-llvm, -obj/-c, or --shared");
+            if (options.archiveInputs.empty())
+                throw std::runtime_error("-ar requires at least one object or archive input");
+            if (options.outputPath.empty())
+            {
+                const auto firstInput = std::filesystem::path(options.archiveInputs.front());
+                const auto stem = firstInput.stem().string().empty() ? std::string("rail") : firstInput.stem().string();
+                options.outputPath = (std::filesystem::path("build") / ("lib" + stem + ".a")).string();
+            }
+        }
+        else if (options.inputPath.empty())
             throw std::runtime_error("no input file provided");
 
         if (!options.rootPath.empty() && options.noRoot)
@@ -681,7 +940,16 @@ namespace rail::cli
         }
         else if (outputLooksLikeDirectory(options.outputPath))
         {
-            options.outputPath = (std::filesystem::path(options.outputPath) / defaultOutputFilename(options)).string();
+            if (options.createStaticArchive)
+            {
+                const auto firstInput = std::filesystem::path(options.archiveInputs.front());
+                const auto stem = firstInput.stem().string().empty() ? std::string("rail") : firstInput.stem().string();
+                options.outputPath = (std::filesystem::path(options.outputPath) / ("lib" + stem + ".a")).string();
+            }
+            else
+            {
+                options.outputPath = (std::filesystem::path(options.outputPath) / defaultOutputFilename(options)).string();
+            }
         }
 
         if (options.compileJobs == 0)

@@ -1,4 +1,4 @@
-#include "rail/frontend/imports/directives.hpp"
+#include "rail/frontend/directives.hpp"
 
 #include <algorithm>
 #include <cctype>

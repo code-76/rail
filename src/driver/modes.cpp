@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <stdexcept>
+#include <sstream>
 
 #include <unistd.h>
 
@@ -49,6 +50,8 @@ namespace rail::driver
 
     std::string describeInputOutput(const rail::cli::CommandLineOptions &cli)
     {
+        if (cli.createStaticArchive)
+            return "archive-inputs=" + std::to_string(cli.archiveInputs.size()) + ", output=" + cli.outputPath;
         return "input=" + cli.inputPath + ", output=" + cli.outputPath;
     }
 
@@ -92,6 +95,11 @@ namespace rail::driver
         return cli.mode == rail::cli::CommandMode::Run;
     }
 
+    bool shouldCreateStaticArchive(const rail::cli::CommandLineOptions &cli)
+    {
+        return cli.createStaticArchive;
+    }
+
     std::string executableCommand(const std::string &outputPath)
     {
         std::filesystem::path path(outputPath);
@@ -104,8 +112,26 @@ namespace rail::driver
     {
         if (!shouldRunOutput(cli))
             return 0;
-        if (cli.emitLLVM || cli.emitObjectOnly || cli.emitShared)
+        if (cli.emitLLVM || cli.emitObjectOnly || cli.emitShared || cli.createStaticArchive)
             throw std::runtime_error("rail run requires an executable output");
         return std::system(executableCommand(cli.outputPath).c_str());
+    }
+
+    int createStaticArchive(const rail::cli::CommandLineOptions &cli)
+    {
+        if (!shouldCreateStaticArchive(cli))
+            return 0;
+        std::filesystem::path output(cli.outputPath);
+        if (output.has_parent_path())
+            std::filesystem::create_directories(output.parent_path());
+
+        std::ostringstream command;
+        command << "ar rcs " << rail::cli::quoteShell(output.string());
+        for (const auto &input : cli.archiveInputs)
+            command << ' ' << rail::cli::quoteShell(input);
+
+        if (std::system(command.str().c_str()) != 0)
+            throw std::runtime_error("static archive step failed: " + command.str());
+        return 0;
     }
 }

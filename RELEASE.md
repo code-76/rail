@@ -3,7 +3,7 @@
 This repository currently presents itself through the compiler help output as:
 
 ```text
-Rail Compiler (1.0.0 release)
+Rail Compiler (1.1.0 release)
 ```
 
 ## Included tools

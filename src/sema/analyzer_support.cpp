@@ -33,7 +33,7 @@
 #include <unordered_set>
 
 #include "rail/core/diagnostic.hpp"
-#include "rail/sema/imports/resolution.hpp"
+#include "rail/sema/import_resolution.hpp"
 
 /*
  * Rail Programming Language
@@ -1942,6 +1942,8 @@ namespace rail::sema::detail
             }
             if (const auto *variable = dynamic_cast<const ast::VariableDeclStmt *>(&stmt))
             {
+                if (variable->arrayExtentExpr)
+                    collectCaptureUsesInExpr(*variable->arrayExtentExpr, candidateNames, localScopes, captures);
                 if (variable->initializer)
                     collectCaptureUsesInExpr(*variable->initializer, candidateNames, localScopes, captures);
                 localScopes.back().insert(variable->name);
@@ -2275,6 +2277,7 @@ namespace rail::sema::detail
             }
             if (auto *variable = dynamic_cast<ast::VariableDeclStmt *>(stmt.get()))
             {
+                rewriteCaptureExpr(variable->arrayExtentExpr, captures);
                 rewriteCaptureExpr(variable->initializer, captures);
                 return;
             }
@@ -2986,16 +2989,6 @@ namespace rail::sema::detail
                 auto out = std::make_unique<ast::StringLiteralExpr>(*stringLiteral);
                 return out;
             }
-            if (const auto *interpolated = dynamic_cast<const ast::InterpolatedStringExpr *>(&expr))
-            {
-                auto out = std::make_unique<ast::InterpolatedStringExpr>();
-                out->location = interpolated->location;
-                out->inferredType = interpolated->inferredType;
-                out->textSegments = interpolated->textSegments;
-                for (const auto &item : interpolated->expressions)
-                    out->expressions.push_back(cloneExprWithTemplateSubst(*item, replacements));
-                return out;
-            }
             if (const auto *character = dynamic_cast<const ast::CharLiteralExpr *>(&expr))
             {
                 auto out = std::make_unique<ast::CharLiteralExpr>(*character);
@@ -3273,6 +3266,8 @@ namespace rail::sema::detail
                 out->hasExplicitType = variable->hasExplicitType;
                 out->name = variable->name;
                 out->type = variable->type;
+                if (variable->arrayExtentExpr)
+                    out->arrayExtentExpr = cloneExprWithTemplateSubst(*variable->arrayExtentExpr, replacements);
                 if (variable->initializer)
                     out->initializer = cloneExprWithTemplateSubst(*variable->initializer, replacements);
                 return out;
@@ -3564,16 +3559,6 @@ namespace rail::sema::detail
                 return std::make_unique<ast::BoolLiteralExpr>(*boolean);
             if (const auto *stringLiteral = dynamic_cast<const ast::StringLiteralExpr *>(&expr))
                 return std::make_unique<ast::StringLiteralExpr>(*stringLiteral);
-            if (const auto *interpolated = dynamic_cast<const ast::InterpolatedStringExpr *>(&expr))
-            {
-                auto out = std::make_unique<ast::InterpolatedStringExpr>();
-                out->location = interpolated->location;
-                out->inferredType = cloneTypeWithTypeSubst(interpolated->inferredType, replacements);
-                out->textSegments = interpolated->textSegments;
-                for (const auto &item : interpolated->expressions)
-                    out->expressions.push_back(cloneExprWithTypeSubst(*item, replacements));
-                return out;
-            }
             if (const auto *character = dynamic_cast<const ast::CharLiteralExpr *>(&expr))
                 return std::make_unique<ast::CharLiteralExpr>(*character);
             if (const auto *nullLiteral = dynamic_cast<const ast::NullLiteralExpr *>(&expr))
@@ -3857,6 +3842,8 @@ namespace rail::sema::detail
                 out->name = variable->name;
                 out->type = cloneTypeWithTypeSubst(variable->type, replacements);
                 out->annotations = variable->annotations;
+                if (variable->arrayExtentExpr)
+                    out->arrayExtentExpr = cloneExprWithTypeSubst(*variable->arrayExtentExpr, replacements);
                 if (variable->initializer)
                     out->initializer = cloneExprWithTypeSubst(*variable->initializer, replacements);
                 return out;
@@ -4442,12 +4429,6 @@ namespace rail::sema::detail
                 }
                 return;
             }
-            if (auto *interpolated = dynamic_cast<ast::InterpolatedStringExpr *>(expr.get()))
-            {
-                for (auto &item : interpolated->expressions)
-                    resolveTemplateCallsInExpr(item, program, state);
-                return;
-            }
             if (auto *index = dynamic_cast<ast::IndexExpr *>(expr.get()))
             {
                 resolveTemplateCallsInExpr(index->object, program, state);
@@ -4565,6 +4546,8 @@ namespace rail::sema::detail
                 return;
             if (auto *variable = dynamic_cast<ast::VariableDeclStmt *>(stmt.get()))
             {
+                if (variable->arrayExtentExpr)
+                    resolveTemplateCallsInExpr(variable->arrayExtentExpr, program, state);
                 if (variable->initializer)
                 {
                     inferStaticTemplateCallFromExpectedType(variable->initializer, variable->type, program, state, variable->location.file);

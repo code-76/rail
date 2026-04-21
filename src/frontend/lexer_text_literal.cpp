@@ -16,7 +16,7 @@
 
 /*
  * Overview:
- *   Character and string literal scanning, including interpolated string handling.
+ *   Character and string literal scanning.
  */
 
 #include "rail/frontend/lexer.hpp"
@@ -100,97 +100,19 @@ namespace rail::frontend
     // If you broaden the contract, make the corresponding documentation and tests reflect the same behavior in user-facing examples.
     // Prefer preserving obvious control flow so future work can audit branches and state changes without reverse engineering intent.
     // Watch for interactions with cached state, imported symbols, source locations, and cross-file resolution paths.
-    Token Lexer::lexString(bool isInterpolated)
+    Token Lexer::lexString()
     {
         const auto location = core::SourceLocation{filePath_, line_, column_};
         std::string text;
 
-        if (isInterpolated)
-            (void)advance();
         (void)advance();
-
-        int interpolationDepth = 0;
-        bool exprInString = false;
-        bool exprInChar = false;
-        bool exprEscaped = false;
 
         while (!atEnd())
         {
             const char c = advance();
 
-            if (isInterpolated && interpolationDepth > 0)
-            {
-                text.push_back(c);
-
-                if (exprEscaped)
-                {
-                    exprEscaped = false;
-                    continue;
-                }
-
-                if ((exprInString || exprInChar) && c == '\\')
-                {
-                    exprEscaped = true;
-                    continue;
-                }
-
-                if (exprInString)
-                {
-                    if (c == '"')
-                        exprInString = false;
-                    continue;
-                }
-
-                if (exprInChar)
-                {
-                    if (c == '\'')
-                        exprInChar = false;
-                    continue;
-                }
-
-                if (c == '"')
-                {
-                    exprInString = true;
-                    continue;
-                }
-
-                if (c == '\'')
-                {
-                    exprInChar = true;
-                    continue;
-                }
-
-                if (c == '{')
-                {
-                    ++interpolationDepth;
-                    continue;
-                }
-
-                if (c == '}')
-                {
-                    --interpolationDepth;
-                    continue;
-                }
-
-                continue;
-            }
-
-            if (isInterpolated && c == '{')
-            {
-                text.push_back(c);
-                interpolationDepth = 1;
-                exprInString = false;
-                exprInChar = false;
-                exprEscaped = false;
-                continue;
-            }
-
             if (c == '"')
-            {
-                return makeToken(isInterpolated ? TokenKind::InterpolatedStringLiteral : TokenKind::StringLiteral,
-                                 std::move(text),
-                                 location);
-            }
+                return makeToken(TokenKind::StringLiteral, std::move(text), location);
 
             if (c == '\\' && !atEnd())
             {

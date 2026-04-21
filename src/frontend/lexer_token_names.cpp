@@ -115,7 +115,6 @@ namespace rail::frontend
         case TokenKind::IntegerLiteral: return "integer literal";
         case TokenKind::FloatingLiteral: return "floating literal";
         case TokenKind::StringLiteral: return "string literal";
-        case TokenKind::InterpolatedStringLiteral: return "interpolated string literal";
         case TokenKind::CharLiteral: return "char literal";
         case TokenKind::KwExtern: return "extern";
         case TokenKind::KwFn: return "fn";

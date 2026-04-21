@@ -1,0 +1,6 @@
+In file included from src/codegen/unit.hpp:35,
+                 from src/codegen/functions.cpp:33:
+include/rail/codegen/codegen.hpp:41:10: fatal error: llvm/IR/DIBuilder.h: No such file or directory
+   41 | #include <llvm/IR/DIBuilder.h>
+      |          ^~~~~~~~~~~~~~~~~~~~~
+compilation terminated.

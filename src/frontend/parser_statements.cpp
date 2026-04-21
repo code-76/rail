@@ -832,6 +832,18 @@ using namespace detail;
             return arrayType;
         };
 
+        const auto makeUnsizedArrayType = [](const core::TypeRef &elementType)
+        {
+            core::TypeRef arrayType{};
+            arrayType.kind = core::BuiltinTypeKind::Array;
+            arrayType.elementKind = elementType.kind;
+            arrayType.elementName = elementType.name;
+            arrayType.elementType = std::make_shared<core::TypeRef>(elementType);
+            arrayType.hasArraySize = false;
+            arrayType.arraySize = 0;
+            return arrayType;
+        };
+
         while (true)
         {
             const auto &name = expect(TokenKind::Identifier, "expected variable name");
@@ -839,16 +851,23 @@ using namespace detail;
             core::TypeRef type{core::BuiltinTypeKind::Unknown, ""};
             bool hasExplicitType = false;
             bool hasArraySuffix = false;
+            bool hasFixedArraySize = false;
             std::size_t arraySize = 0;
+            std::unique_ptr<ast::Expr> arrayExtentExpr;
             std::unique_ptr<ast::Expr> initializer;
 
             if (match(TokenKind::LBracket))
             {
                 hasArraySuffix = true;
-                if (!check(TokenKind::IntegerLiteral))
-                    core::throwDiagnostic(current().location, "array declarations require a fixed size literal, for example let x[16]: int;");
-                arraySize = static_cast<std::size_t>(parseUnsignedIntegerLiteral(advance()));
-                (void)expect(TokenKind::RBracket, "expected ']' after array declaration size");
+                arrayExtentExpr = parseExpression();
+                const auto extentValue = arrayExtentExpr ? evaluateConstUIntExpr(*arrayExtentExpr) : std::nullopt;
+                if (extentValue.has_value())
+                {
+                    hasFixedArraySize = true;
+                    arraySize = static_cast<std::size_t>(*extentValue);
+                    arrayExtentExpr.reset();
+                }
+                (void)expect(TokenKind::RBracket, "expected ']' after array extent");
             }
 
             if (match(TokenKind::Colon))
@@ -858,9 +877,9 @@ using namespace detail;
                 if (type.isArray())
                     core::throwDiagnostic(name.location, "array declarations must place the element type after ':'");
                 if (hasArraySuffix)
-                    type = makeSizedArrayType(type, arraySize);
+                    type = hasFixedArraySize ? makeSizedArrayType(type, arraySize) : makeUnsizedArrayType(type);
             }
-            else if (hasArraySuffix)
+            else if (hasArraySuffix && hasFixedArraySize)
             {
                 hasExplicitType = true;
                 type = makeSizedArrayType(core::TypeRef{core::BuiltinTypeKind::Unknown, ""}, arraySize);
@@ -868,15 +887,27 @@ using namespace detail;
 
             if (hasArraySuffix && !match(TokenKind::Assign) && !hasExplicitType)
                 core::throwDiagnostic(name.location, "array declaration requires an initializer or an explicit element type");
+            if (hasArraySuffix && !hasFixedArraySize && !hasExplicitType)
+                core::throwDiagnostic(name.location, "runtime-sized array declarations require an explicit element type after ':'");
 
-            if (hasArraySuffix && match(TokenKind::Assign))
+            if (hasArraySuffix)
             {
-                initializer = parseExpression();
-                auto *arrayLiteral = dynamic_cast<ast::ArrayLiteralExpr *>(initializer.get());
-                if (arrayLiteral == nullptr)
-                    core::throwDiagnostic(name.location, "array declarations use brace initializers, for example let values[3] = {1, 2, 3};");
-                if (!hasExplicitType && arrayLiteral->elements.empty())
-                    core::throwDiagnostic(name.location, "inferred array declarations require at least one value inside '{...}'");
+                const bool sawAssign = match(TokenKind::Assign);
+                if (sawAssign || check(TokenKind::LBrace))
+                {
+                    if (!check(TokenKind::LBrace))
+                        core::throwDiagnostic(current().location, "array declarations use brace initializers, for example let values[3]: int = {1, 2, 3};");
+                    initializer = parseExpression();
+                    auto *arrayLiteral = dynamic_cast<ast::ArrayLiteralExpr *>(initializer.get());
+                    if (arrayLiteral == nullptr)
+                        core::throwDiagnostic(name.location, "array declarations use brace initializers, for example let values[3]: int = {1, 2, 3};");
+                    if (!hasExplicitType && arrayLiteral->elements.empty())
+                        core::throwDiagnostic(name.location, "inferred array declarations require at least one value inside '{...}'");
+                }
+                else if (!hasExplicitType)
+                {
+                    core::throwDiagnostic(name.location, "array declaration without element type requires a brace initializer");
+                }
             }
             else if (!hasArraySuffix)
             {
@@ -940,10 +971,6 @@ using namespace detail;
                     core::throwDiagnostic(name.location, "variable declaration without type requires an initializer");
                 }
             }
-            else if (!hasExplicitType)
-            {
-                core::throwDiagnostic(name.location, "array declaration without element type requires a brace initializer");
-            }
 
             auto stmt = std::make_unique<ast::VariableDeclStmt>();
             stmt->location = name.location;
@@ -951,6 +978,7 @@ using namespace detail;
             stmt->hasExplicitType = hasExplicitType;
             stmt->name = name.lexeme;
             stmt->type = type;
+            stmt->arrayExtentExpr = std::move(arrayExtentExpr);
             stmt->initializer = std::move(initializer);
             stmt->annotations = annotations;
             for (const auto &property : stmt->annotations)

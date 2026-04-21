@@ -44,6 +44,7 @@ namespace rail::driver
         void prepareCodeGeneration();
         void generateProgram();
         int finalizeBuild();
+        int executeArchiveFlow();
         int executeConfiguredFlow();
 
         int handleDiagnostic(const rail::core::DiagnosticError &error) const;

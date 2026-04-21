@@ -71,14 +71,11 @@ namespace rail::frontend
             }
 
             if (c == '$' && peek(1) == '"')
-            {
-                tokens.push_back(lexString(true));
-                continue;
-            }
+                core::throwDiagnostic(location, "unexpected character: $");
 
             if (c == '"')
             {
-                tokens.push_back(lexString(false));
+                tokens.push_back(lexString());
                 continue;
             }
 

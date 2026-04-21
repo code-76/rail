@@ -1,0 +1,1 @@
+libzstd static build for Rail (c)

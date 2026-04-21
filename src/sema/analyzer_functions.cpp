@@ -172,7 +172,7 @@ using namespace detail;
                 declareVariable(VariableSymbol{parameter.name + "_data", makeUIntType(), true, false, parameter.location.file}, parameter.location);
                 continue;
             }
-            declareVariable(VariableSymbol{parameter.name, parameter.type, (!(parameter.type.isArray() || parameter.type.isMap())) || parameter.isCollectionLet, false, parameter.location.file}, parameter.location);
+            declareVariable(VariableSymbol{parameter.name, parameter.type, parameter.isMutable && ((!(parameter.type.isArray() || parameter.type.isMap())) || parameter.isCollectionLet), false, parameter.location.file}, parameter.location);
         }
 
         if (function.body)
@@ -241,60 +241,10 @@ using namespace detail;
                     core::throwDiagnostic(field.location, "extern type field declaration cannot have an initializer");
                 continue;
             }
-            if (field.initializer == nullptr)
-            {
-                if (containsUnresolvedAny(field.type))
-                    core::throwDiagnostic(field.location, "unresolved 'any' requires an initializer to infer a concrete type");
-                continue;
-            }
-            if (auto *arrayLiteral = dynamic_cast<ast::ArrayLiteralExpr *>(const_cast<ast::Expr *>(field.initializer)); arrayLiteral != nullptr && field.type.isArray())
-            {
-                if (field.type.hasArraySize && arrayLiteral->elements.size() > field.type.arraySize)
-                    core::throwDiagnostic(field.location, "cannot initialize field '" + field.name + "' of type " + core::toString(field.type) + " with " + std::to_string(arrayLiteral->elements.size()) + " element(s)");
-                if (!arrayLiteral->elements.empty())
-                {
-                    for (auto &element : arrayLiteral->elements)
-                        (void)analyzeExpr(*element);
-                    const auto initializerType = analyzeExpr(*arrayLiteral);
-                    if (!isImplicitlyConvertibleInContext(initializerType, field.type, field.location))
-                        core::throwDiagnostic(field.location, "cannot initialize field '" + field.name + "' of type " + core::toString(field.type) + " with value of type " + core::toString(initializerType));
-                }
-                applyArrayLiteralExtent(field.type, arrayLiteral->elements.size());
-                arrayLiteral->inferredType = makeArrayType(field.type.arrayElementType(), arrayLiteral->elements.size(), field.type.hasArraySize);
-                continue;
-            }
-            if (auto *mapLiteral = dynamic_cast<ast::MapLiteralExpr *>(const_cast<ast::Expr *>(field.initializer)); mapLiteral != nullptr && field.type.isMap())
-            {
-                const auto initializerType = analyzeExpr(*mapLiteral);
-                field.type = specializeUnknownType(field.type, initializerType);
-                if (!isImplicitlyConvertibleInContext(initializerType, field.type, field.location))
-                    core::throwDiagnostic(field.location, "cannot initialize field '" + field.name + "' of type " + core::toString(field.type) + " with value of type " + core::toString(initializerType));
-                mapLiteral->inferredType = field.type;
-                continue;
-            }
-            if (auto *groupLiteral = dynamic_cast<ast::ArrayLiteralExpr *>(const_cast<ast::Expr *>(field.initializer)); groupLiteral != nullptr && field.type.kind == core::BuiltinTypeKind::Class)
-            {
-                const auto &fieldClass = requireClass(field.type.name, field.location);
-                if (!fieldClass.isGroup)
-                    core::throwDiagnostic(field.location, "brace initialization for type field requires a struct");
-                if (groupLiteral->elements.size() != fieldClass.fields.size())
-                    core::throwDiagnostic(field.location, "struct '" + field.type.name + "' expects " + std::to_string(fieldClass.fields.size()) + " initializer value(s)");
-                for (std::size_t i = 0; i < fieldClass.fieldOrder.size(); ++i)
-                {
-                    const auto &groupField = fieldClass.fieldOrder[i];
-                    const auto actual = analyzeExpr(*groupLiteral->elements[i]);
-                    if (!isImplicitlyConvertibleInContext(actual, groupField.type, groupLiteral->elements[i]->location))
-                        core::throwDiagnostic(groupLiteral->elements[i]->location, "struct field '" + groupField.name + "' expects " + core::toString(groupField.type) + ", got " + core::toString(actual));
-                }
-                groupLiteral->inferredType = field.type;
-                continue;
-            }
-            auto initializerType = analyzeExpr(*const_cast<ast::Expr *>(field.initializer));
-            auto expectedType = specializePlaceholderType(field.type, initializerType);
-            initializerType = specializePlaceholderType(initializerType, expectedType);
-            field.type = expectedType;
-            if (!isImplicitlyConvertibleInContext(initializerType, field.type, field.location))
-                core::throwDiagnostic(field.location, "cannot initialize field '" + field.name + "' of type " + core::toString(field.type) + " with value of type " + core::toString(initializerType));
+            if (field.initializer != nullptr)
+                core::throwDiagnostic(field.location, "struct fields cannot have an initializer");
+            if (containsUnresolvedAny(field.type))
+                core::throwDiagnostic(field.location, "struct field type must be concrete");
         }
         (void)stateGuard;
         (void)scopeGuard;
@@ -366,7 +316,7 @@ using namespace detail;
                 declareVariable(VariableSymbol{parameter.name + "_data", makeUIntType(), true, false, parameter.location.file}, parameter.location);
                 continue;
             }
-            declareVariable(VariableSymbol{parameter.name, parameter.type, (!(parameter.type.isArray() || parameter.type.isMap())) || parameter.isCollectionLet, false, parameter.location.file}, parameter.location);
+            declareVariable(VariableSymbol{parameter.name, parameter.type, parameter.isMutable && ((!(parameter.type.isArray() || parameter.type.isMap())) || parameter.isCollectionLet), false, parameter.location.file}, parameter.location);
         }
 
         analyzeBlock(*method.body, false);

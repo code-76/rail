@@ -529,8 +529,10 @@ namespace rail::sema
         if (function.parameters.size() == 2)
         {
             const auto &argv = function.parameters[1].type;
-            if (!argv.isArray() || argv.elementKind != core::BuiltinTypeKind::String)
-                core::throwDiagnostic(function.parameters[1].location, "main parameter 2 must be string[]");
+            const auto elem = argv.arrayElementType();
+            const bool argvIsCharPointerArray = argv.isArray() && elem.isPointer() && elem.pointeeType().isChar();
+            if (!argvIsCharPointerArray)
+                core::throwDiagnostic(function.parameters[1].location, "main parameter 2 must be declared as argv[]: char*");
         }
     }
 
@@ -1389,8 +1391,11 @@ namespace rail::sema
     // Changes here often affect more than one subsystem, so review nearby call sites before assuming the impact is local.
     VariableSymbol &Analyzer::requireVariable(const std::string &name, const core::SourceLocation &location)
     {
-        std::vector<std::string> lookupNames{name};
-        if (!hasTopLevelNamespaceSeparator(name))
+        const std::string expandedName = expandQualifiedAlias(name, location);
+        std::vector<std::string> lookupNames{expandedName};
+        if (expandedName != name)
+            lookupNames.push_back(name);
+        if (!hasTopLevelNamespaceSeparator(expandedName))
         {
             if (const auto symbolAlias = symbolAliasTargetForFile(name, location.file); symbolAlias)
                 lookupNames.push_back(*symbolAlias);
@@ -1410,7 +1415,7 @@ namespace rail::sema
                 if (found != it->end())
                 {
                     if (!canAccessFileScopedDeclaration(found->second.isPrivate, found->second.sourceFile, location))
-                        core::throwDiagnostic(location, "global variable '" + name + "' is private to file '" + found->second.sourceFile + "'");
+                        core::throwDiagnostic(location, "global variable '" + expandedName + "' is private to file '" + found->second.sourceFile + "'");
                     return found->second;
                 }
             }
@@ -1427,7 +1432,7 @@ namespace rail::sema
                 return it->second;
             }
         }
-        core::throwDiagnostic(location, "unknown variable: " + name);
+        core::throwDiagnostic(location, "unknown variable: " + expandedName);
     }
 
     // Function: Analyzer::requireVariable
@@ -1445,8 +1450,11 @@ namespace rail::sema
     // Changes here often affect more than one subsystem, so review nearby call sites before assuming the impact is local.
     const VariableSymbol &Analyzer::requireVariable(const std::string &name, const core::SourceLocation &location) const
     {
-        std::vector<std::string> lookupNames{name};
-        if (!hasTopLevelNamespaceSeparator(name))
+        const std::string expandedName = expandQualifiedAlias(name, location);
+        std::vector<std::string> lookupNames{expandedName};
+        if (expandedName != name)
+            lookupNames.push_back(name);
+        if (!hasTopLevelNamespaceSeparator(expandedName))
         {
             if (const auto symbolAlias = symbolAliasTargetForFile(name, location.file); symbolAlias)
                 lookupNames.push_back(*symbolAlias);
@@ -1466,7 +1474,7 @@ namespace rail::sema
                 if (found != it->end())
                 {
                     if (!canAccessFileScopedDeclaration(found->second.isPrivate, found->second.sourceFile, location))
-                        core::throwDiagnostic(location, "global variable '" + name + "' is private to file '" + found->second.sourceFile + "'");
+                        core::throwDiagnostic(location, "global variable '" + expandedName + "' is private to file '" + found->second.sourceFile + "'");
                     return found->second;
                 }
             }
@@ -1483,7 +1491,7 @@ namespace rail::sema
                 return it->second;
             }
         }
-        core::throwDiagnostic(location, "unknown variable: " + name);
+        core::throwDiagnostic(location, "unknown variable: " + expandedName);
     }
 
 }

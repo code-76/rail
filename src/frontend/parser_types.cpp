@@ -31,6 +31,114 @@ namespace rail::frontend
 
 using namespace detail;
 
+    std::optional<std::uint64_t> Parser::evaluateConstUIntExpr(const ast::Expr &expr) const
+    {
+        if (const auto *integer = dynamic_cast<const ast::IntegerLiteralExpr *>(&expr))
+            return integer->value;
+
+        if (const auto *paren = dynamic_cast<const ast::ParenExpr *>(&expr))
+            return paren->operand ? evaluateConstUIntExpr(*paren->operand) : std::nullopt;
+
+        if (const auto *variable = dynamic_cast<const ast::VariableExpr *>(&expr))
+        {
+            if (const auto it = constIntegerValues_.find(variable->name); it != constIntegerValues_.end())
+                return it->second;
+
+            std::optional<std::uint64_t> suffixValue;
+            const std::string suffix = "::" + variable->name;
+            for (const auto &[key, value] : constIntegerValues_)
+            {
+                if (key.size() <= suffix.size() || key.rfind(suffix) != (key.size() - suffix.size()))
+                    continue;
+                if (suffixValue.has_value() && *suffixValue != value)
+                    return std::nullopt;
+                suffixValue = value;
+            }
+            return suffixValue;
+        }
+
+        if (const auto *unary = dynamic_cast<const ast::UnaryExpr *>(&expr))
+        {
+            if (unary->operand == nullptr)
+                return std::nullopt;
+            const auto value = evaluateConstUIntExpr(*unary->operand);
+            if (!value.has_value())
+                return std::nullopt;
+            if (unary->op == '+')
+                return value;
+            if (unary->op == '-')
+                core::throwDiagnostic(unary->location, "array extents must be non-negative integer constant expressions");
+            return std::nullopt;
+        }
+
+        if (const auto *binary = dynamic_cast<const ast::BinaryExpr *>(&expr))
+        {
+            if (binary->left == nullptr || binary->right == nullptr)
+                return std::nullopt;
+            const auto lhs = evaluateConstUIntExpr(*binary->left);
+            const auto rhs = evaluateConstUIntExpr(*binary->right);
+            if (!lhs.has_value() || !rhs.has_value())
+                return std::nullopt;
+
+            if (binary->op == "+")
+                return *lhs + *rhs;
+            if (binary->op == "-")
+            {
+                if (*lhs < *rhs)
+                    core::throwDiagnostic(binary->location, "array extents must be non-negative integer constant expressions");
+                return *lhs - *rhs;
+            }
+            if (binary->op == "*")
+                return (*lhs) * (*rhs);
+            if (binary->op == "/")
+            {
+                if (*rhs == 0)
+                    core::throwDiagnostic(binary->location, "array extent division by zero");
+                return (*lhs) / (*rhs);
+            }
+            if (binary->op == "%")
+            {
+                if (*rhs == 0)
+                    core::throwDiagnostic(binary->location, "array extent modulo by zero");
+                return (*lhs) % (*rhs);
+            }
+            if (binary->op == "<<")
+                return (*lhs) << (*rhs);
+            if (binary->op == ">>")
+                return (*lhs) >> (*rhs);
+            if (binary->op == "&")
+                return (*lhs) & (*rhs);
+            if (binary->op == "|")
+                return (*lhs) | (*rhs);
+            if (binary->op == "^")
+                return (*lhs) ^ (*rhs);
+            return std::nullopt;
+        }
+
+        return std::nullopt;
+    }
+
+    std::size_t Parser::parseFixedArrayExtent(const std::string &diagnosticContext)
+    {
+        auto extentExpr = parseExpression();
+        const auto extentValue = extentExpr ? evaluateConstUIntExpr(*extentExpr) : std::nullopt;
+        if (!extentValue.has_value())
+            core::throwDiagnostic(current().location, diagnosticContext + " requires an integer constant expression, for example [32]");
+        (void)expect(TokenKind::RBracket, "expected ']' after array extent");
+        return static_cast<std::size_t>(*extentValue);
+    }
+
+    void Parser::recordConstIntegerBinding(const std::string &name, const ast::Expr *initializer)
+    {
+        if (initializer == nullptr)
+            return;
+        const auto value = evaluateConstUIntExpr(*initializer);
+        if (!value.has_value())
+            return;
+        constIntegerValues_[name] = *value;
+        if (!namespaceStack_.empty())
+            constIntegerValues_[currentNamespacePrefix() + "::" + name] = *value;
+    }
 
     // Function: Parser::parseType
     // Area: frontend parsing and source loading.
@@ -73,7 +181,7 @@ using namespace detail;
         {
             if (match(TokenKind::Question))
             {
-                core::throwDiagnostic(previous().location, "'?' is no longer a type placeholder; use 'any'");
+                core::throwDiagnostic(previous().location, "invalid type syntax");
             }
             else
             {
@@ -150,13 +258,6 @@ using namespace detail;
 
         if (check(TokenKind::LBracket))
         {
-            if (!((index_ + 2) < tokens_.size() &&
-                  tokens_[index_ + 1].kind == TokenKind::IntegerLiteral &&
-                  tokens_[index_ + 2].kind == TokenKind::RBracket))
-            {
-                core::throwDiagnostic(current().location, "array types require a fixed size literal, for example char[32]");
-            }
-
             (void)advance();
             core::TypeRef arrayType{};
             arrayType.kind = core::BuiltinTypeKind::Array;
@@ -164,22 +265,8 @@ using namespace detail;
             arrayType.elementName = base.name;
             arrayType.elementType = std::make_shared<core::TypeRef>(base);
             arrayType.hasArraySize = true;
-            arrayType.arraySize = static_cast<std::size_t>(parseUnsignedIntegerLiteral(expect(TokenKind::IntegerLiteral, "expected fixed array size literal")));
-            (void)expect(TokenKind::RBracket, "expected ']' after array type");
+            arrayType.arraySize = parseFixedArrayExtent("array types");
             base = arrayType;
-        }
-
-        if (check(TokenKind::Arrow) &&
-            (index_ + 1) < tokens_.size() &&
-            tokens_[index_ + 1].kind == TokenKind::KwLet)
-        {
-            (void)advance();
-            (void)expect(TokenKind::KwLet, "expected let after '->' in type properties");
-            if (base.isArray())
-                core::throwDiagnostic(previous().location, "arrays are mutable by default; '->let' is only valid for map types");
-            if (!base.isMap())
-                core::throwDiagnostic(previous().location, "type property '->let' requires a map type");
-            base.collectionLet = true;
         }
 
         if (check(TokenKind::Arrow) &&
@@ -362,26 +449,8 @@ using namespace detail;
     // Changes here often affect more than one subsystem, so review nearby call sites before assuming the impact is local.
     std::unique_ptr<ast::Expr> Parser::parseDeclarationInitializer(const core::TypeRef &declaredType)
     {
-        auto initializer = parseExpression();
-
-        if (!declaredType.isString())
-            return initializer;
-
-        if (!check(TokenKind::Comma))
-            return initializer;
-
-        if (commaStartsSiblingDeclaration())
-            return initializer;
-
-        auto combined = promoteToInterpolatedConcat(std::move(initializer));
-
-        while (check(TokenKind::Comma) && !commaStartsSiblingDeclaration())
-        {
-            (void)advance(); // consume comma
-            appendInterpolatedConcatPart(*combined, parseExpression());
-        }
-
-        return combined;
+        (void)declaredType;
+        return parseExpression();
     }
 
     // Function: Parser::commaStartsSiblingDeclaration

@@ -155,6 +155,7 @@ struct Parameter {
     std::string name;
     core::TypeRef type {};
     bool isVariadic {false};
+    bool isMutable {true};
     bool isCollectionLet {false};
     core::SourceLocation location;
 };
@@ -225,23 +226,6 @@ struct BoolLiteralExpr final : Expr {
 // The goal is to make future edits safer by documenting why the shape exists, not just by naming the type.
 struct StringLiteralExpr final : Expr {
     std::string value;
-};
-
-// Struct: InterpolatedStringExpr
-// Area: compiler infrastructure.
-// This struct carries data in a form that adjacent compiler stages can consume without hidden translation steps.
-// Keep field meaning, default state, and ownership expectations easy to audit when the representation evolves.
-// Simple value semantics are preferred here because they make the type cheaper to move, inspect, and reason about.
-// The declaration below is part of the local data contract for parsing, analysis, tooling, or lowering in this subsystem.
-// Keep cross-subsystem structs explicit and boring rather than clever; that pays back quickly during maintenance.
-// Read nearby helpers before changing layout details, because the current field interpretation is often encoded there.
-// The goal is to make future edits safer by documenting why the shape exists, not just by naming the type.
-// Prefer preserving a straightforward memory model so both humans and tools can inspect this type confidently.
-// Adding fields should trigger a quick review of initialization, copying, diagnostics, and any serialization-like usage.
-// Consumers often assume stable naming and stable intent, so avoid turning this into a bag of unrelated state.
-struct InterpolatedStringExpr final : Expr {
-    std::vector<std::string> textSegments;
-    std::vector<std::unique_ptr<Expr>> expressions;
 };
 
 // Struct: CharLiteralExpr
@@ -615,6 +599,7 @@ struct VariableDeclStmt final : Stmt {
     bool hasExplicitType {false};
     std::string name;
     core::TypeRef type {};
+    std::unique_ptr<Expr> arrayExtentExpr;
     std::unique_ptr<Expr> initializer;
     std::vector<Annotation> annotations;
 };

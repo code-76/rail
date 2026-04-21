@@ -446,7 +446,7 @@ namespace rail::codegen
         {
             core::throwDiagnostic(core::SourceLocation{}, "failed to open IR output file: " + error.message());
         }
-        out << "; Built with Rail Programming Language (c) (1.0.0 Release)\n";
+        out << "; Built with Rail Programming Language (c) (1.1.0 Release)\n";
         module_->print(out, nullptr);
     }
 

@@ -478,7 +478,7 @@ namespace rail::codegen
                     if (const auto it = railAbiGlobalUniqueSymbols_.find(uq); it != railAbiGlobalUniqueSymbols_.end() && !it->second.empty())
                         return it->second;
                     if (isRootExtern)
-                        core::throwDiagnostic(decl.location, "unresolved Rail extern global '" + decl.name + "'; pass the matching .o/.so explicitly in the rail command line");
+                        core::throwDiagnostic(decl.location, "unresolved Rail extern global '" + decl.name + "'; pass the matching .o/.a/.so explicitly in the rail command line");
                     return mangleRailAbiGlobalName(decl.location, decl.name, storageType); })();
             auto *global = module_->getGlobalVariable(symbolName);
             if (global == nullptr)
@@ -786,7 +786,7 @@ namespace rail::codegen
                 if (const auto it = railAbiFunctionUniqueSymbols_.find(uq); it != railAbiFunctionUniqueSymbols_.end() && !it->second.empty())
                     return it->second;
                 if (isRootExtern)
-                    core::throwDiagnostic(decl.location, "unresolved Rail extern function '" + decl.name + "'; pass the matching .o/.so explicitly in the rail command line");
+                    core::throwDiagnostic(decl.location, "unresolved Rail extern function '" + decl.name + "'; pass the matching .o/.a/.so explicitly in the rail command line");
                 return mangleRailAbiFunctionName(decl.location, decl.name, decl.parameters, decl.returnType); })();
         if (isRootExtern)
             manualLinkFunctionSymbols_.insert(symbolName);

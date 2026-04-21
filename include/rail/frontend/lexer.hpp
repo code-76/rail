@@ -65,7 +65,7 @@ private:
     [[nodiscard]] Token makeToken(TokenKind kind, std::string lexeme, core::SourceLocation location) const;
     [[nodiscard]] Token lexIdentifierOrKeyword();
     [[nodiscard]] Token lexNumber();
-    [[nodiscard]] Token lexString(bool isInterpolated = false);
+    [[nodiscard]] Token lexString();
     [[nodiscard]] Token lexChar();
 
     std::string filePath_;

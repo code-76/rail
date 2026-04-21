@@ -476,12 +476,6 @@ namespace
                 }
                 return;
             }
-            if (auto *interpolated = dynamic_cast<ast::InterpolatedStringExpr *>(expr))
-            {
-                for (auto &item : interpolated->expressions)
-                    visitExprNode(item.get(), file);
-                return;
-            }
             if (auto *unary = dynamic_cast<ast::UnaryExpr *>(expr))
             {
                 visitExprNode(unary->operand.get(), file);
@@ -636,6 +630,8 @@ namespace
             if (auto *variable = dynamic_cast<ast::VariableDeclStmt *>(stmt.get()))
             {
                 instantiateTypeRef(variable->type, variable->location, file);
+                if (variable->arrayExtentExpr)
+                    visitExpr(variable->arrayExtentExpr, file);
                 if (variable->initializer)
                     visitExpr(variable->initializer, file);
                 return;
@@ -1165,12 +1161,6 @@ namespace
                     visitExpr(*value);
                 return;
             }
-            if (auto *array = dynamic_cast<ast::ArrayLiteralExpr *>(&expr))
-            {
-                for (auto &item : array->elements)
-                    visitExpr(*item);
-                return;
-            }
             if (auto *entry = dynamic_cast<ast::MapEntryLiteralExpr *>(&expr))
             {
                 visitExpr(*entry->key);
@@ -1186,12 +1176,6 @@ namespace
                     if (entry->value)
                         visitExpr(*entry->value);
                 }
-                return;
-            }
-            if (auto *interp = dynamic_cast<ast::InterpolatedStringExpr *>(&expr))
-            {
-                for (auto &item : interp->expressions)
-                    visitExpr(*item);
                 return;
             }
             if (auto *paren = dynamic_cast<ast::ParenExpr *>(&expr))
@@ -1308,6 +1292,8 @@ namespace
             if (auto *variable = dynamic_cast<ast::VariableDeclStmt *>(&stmt))
             {
                 resolveRef(variable->type, variable->location);
+                if (variable->arrayExtentExpr)
+                    visitExpr(*variable->arrayExtentExpr);
                 if (variable->initializer)
                     visitExpr(*variable->initializer);
                 return;

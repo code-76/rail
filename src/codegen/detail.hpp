@@ -1470,12 +1470,6 @@ namespace rail::codegen
                 visitExprRecursive(cast->operand.get(), visitor);
                 return;
             }
-            if (const auto *interp = dynamic_cast<const ast::InterpolatedStringExpr *>(expr))
-            {
-                for (const auto &part : interp->expressions)
-                    visitExprRecursive(part.get(), visitor);
-                return;
-            }
             if (const auto *mapLiteral = dynamic_cast<const ast::MapLiteralExpr *>(expr))
             {
                 for (const auto &entry : mapLiteral->entries)
@@ -2694,6 +2688,12 @@ namespace rail::codegen
             return ext == ".o" || ext == ".a" || ext == ".obj" || ext == ".lib";
         }
 
+        [[nodiscard]] bool isStaticArchiveLinkInputExtension(const std::filesystem::path &path)
+        {
+            const auto ext = path.extension().string();
+            return ext == ".a" || ext == ".lib";
+        }
+
         [[nodiscard]] std::string quoteShell(const std::string &value)
         {
             std::string out = "\"";
@@ -2737,6 +2737,18 @@ namespace rail::codegen
             if (value.empty())
                 return {};
             return std::filesystem::path(value).filename().string();
+        }
+
+        [[nodiscard]] std::string canonicalRailSharedLibraryName(const std::string &value)
+        {
+            if (value.empty())
+                return {};
+            std::string name = std::filesystem::path(value).filename().string();
+            if (name.rfind("lib", 0) != 0)
+                name = "lib" + name;
+            if (!isSharedLibraryExtension(std::filesystem::path(name)))
+                name += ".so";
+            return name;
         }
 
         [[nodiscard]] std::vector<std::string> scanDynamicNeededLibraries(const std::filesystem::path &path)
@@ -2834,7 +2846,7 @@ namespace rail::codegen
             const char *home = std::getenv("HOME");
             if (home == nullptr || *home == '\0')
                 return {};
-            return std::filesystem::path(home) / ".rail" / "lib";
+            return std::filesystem::path(home) / ".rail" / "shared";
         }
 
         [[nodiscard]] std::filesystem::path equivalentRailSharedLibrary(const std::filesystem::path &staticPath)
@@ -2956,10 +2968,10 @@ namespace rail::codegen
             return filteredPath;
         }
 
-        [[nodiscard]] RailSupportLinkPlan discoverRailSupportLinkPlan(const std::unordered_set<std::string> &requiredSymbols, bool smartLinking)
+        [[nodiscard]] RailSupportLinkPlan discoverRailSupportLinkPlan(const std::unordered_set<std::string> &requiredSymbols, const std::vector<std::string> &forcedSharedRailLibraries)
         {
             RailSupportLinkPlan plan;
-            if (requiredSymbols.empty())
+            if (requiredSymbols.empty() && forcedSharedRailLibraries.empty())
                 return plan;
 
             const char *home = std::getenv("HOME");
@@ -3154,6 +3166,21 @@ namespace rail::codegen
                 return changed;
             };
 
+            std::unordered_set<std::string> forcedSharedLookup;
+            forcedSharedLookup.reserve(forcedSharedRailLibraries.size());
+            for (const auto &library : forcedSharedRailLibraries)
+            {
+                const auto canonicalName = canonicalRailSharedLibraryName(library);
+                if (canonicalName.empty())
+                    continue;
+                const auto forcedIt = sharedCatalog.find(canonicalName);
+                if (forcedIt == sharedCatalog.end())
+                    core::throwDiagnostic(core::SourceLocation{}, "forced shared Rail library not found: " + canonicalName);
+                forcedSharedLookup.insert(canonicalName);
+                selectShared(forcedIt->second);
+            }
+            resolveSharedDependencies();
+
             bool changed = true;
             while (changed)
             {
@@ -3173,31 +3200,28 @@ namespace rail::codegen
                     if (!candidateNeeded)
                         continue;
 
-                    if (smartLinking)
+                    const auto sharedPath = equivalentRailSharedLibrary(candidate.path);
+                    const auto sharedKey = normalizeSharedLibraryLookupKey(sharedPath.filename().string());
+                    const auto sharedIt = sharedCatalog.find(sharedKey);
+                    if (!sharedKey.empty() && sharedIt != sharedCatalog.end() && forcedSharedLookup.contains(sharedKey))
                     {
-                        const auto sharedPath = equivalentRailSharedLibrary(candidate.path);
-                        const auto sharedKey = normalizeSharedLibraryLookupKey(sharedPath.filename().string());
-                        const auto sharedIt = sharedCatalog.find(sharedKey);
-                        if (!sharedKey.empty() && sharedIt != sharedCatalog.end())
+                        changed = selectShared(sharedIt->second) || changed;
+                        changed = resolveSharedDependencies() || changed;
+
+                        bool needsStaticFallback = false;
+                        for (const auto &symbol : candidate.definedSymbols)
                         {
-                            changed = selectShared(sharedIt->second) || changed;
-                            changed = resolveSharedDependencies() || changed;
-
-                            bool needsStaticFallback = false;
-                            for (const auto &symbol : candidate.definedSymbols)
-                            {
-                                if (sharedIt->second.definedSymbols.contains(symbol))
-                                    continue;
-                                if (!unresolved.contains(symbol))
-                                    continue;
-                                needsStaticFallback = true;
-                                break;
-                            }
-
-                            if (needsStaticFallback)
-                                changed = selectPartialStatic(candidate, sharedIt->second) || changed;
-                            continue;
+                            if (sharedIt->second.definedSymbols.contains(symbol))
+                                continue;
+                            if (!unresolved.contains(symbol))
+                                continue;
+                            needsStaticFallback = true;
+                            break;
                         }
+
+                        if (needsStaticFallback)
+                            changed = selectPartialStatic(candidate, sharedIt->second) || changed;
+                        continue;
                     }
 
                     changed = selectFullStatic(candidate) || changed;

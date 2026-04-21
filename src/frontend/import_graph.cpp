@@ -1,4 +1,4 @@
-#include "rail/frontend/imports/graph.hpp"
+#include "rail/frontend/import_graph.hpp"
 
 #include <algorithm>
 
